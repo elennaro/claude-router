@@ -1,15 +1,36 @@
 # The free checks on every OS the plugin supports. No model calls, no secrets.
+# Every push and pull request runs them on Linux. Windows runs on the 1st and 15th of each month and macOS on the 1st,
+# since a minute there costs about 2x and 10x a Linux one. Before a release, run all three by hand:
+#   gh workflow run checks.yml
 name: checks
 on:
   push:
     branches: [main]
   pull_request:
+  schedule:
+    - cron: '0 5 1,15 * *' # Windows
+    - cron: '30 5 1 * *' # macOS
+  workflow_dispatch:
+    inputs:
+      all:
+        description: Windows, macOS and Linux (the release gate)
+        type: boolean
+        default: true
+concurrency:
+  group: checks-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: true
 jobs:
   checks:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: >-
+          ${{ fromJSON(
+            (github.event_name == 'workflow_dispatch' && inputs.all) && '["ubuntu-latest","windows-latest","macos-latest"]'
+            || github.event.schedule == '0 5 1,15 * *' && '["windows-latest"]'
+            || github.event.schedule == '30 5 1 * *' && '["macos-latest"]'
+            || '["ubuntu-latest"]'
+          ) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
