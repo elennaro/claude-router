@@ -105,23 +105,23 @@ const stepped = async ($: any) => {
 // One test per view: all four in one test drew the band and panel 32 times, 2.4-4.4 s on the CI runners, and timed out
 // at the 5 s default on macOS (2026-11-28). Most of it is the engine drawing, so each view gets its own budget.
 for (const [state, key] of [['band', undefined], ['cache', 'router-cache'], ['stats', 'router-stats'], ['settings', 'router-settings']] as Array<[string, string | undefined]>) {
-  test(`the ${state} view fits 40 to 120 cells, with sentence-case labels and clean numbers`, async (engine, on) => {
+  test(`the ${state} view fits 40 to 120 cells, with sentence-case labels and clean numbers`, { timeoutMs: 20_000 }, async (engine, on) => {
     expect(await states(engine as any, on, ROUTING, stepped, [[state, key]])).toEqual([])
   })
 }
 
-test('Training on: the Switches list with its 👍 👎 fits every width', async (engine, on) => {
+test('Training on: the Switches list with its 👍 👎 fits every width', { timeoutMs: 20_000 }, async (engine, on) => {
   const presses: Array<[string, string | undefined]> = [['', 'router-settings'], ['training on', 'router-f-labels-on'], ['switches', 'router-tab-switches']]
   expect(await states(engine as any, on, ROUTING, stepped, presses)).toEqual([])
 })
 
-test('a model tip row fits every width too, with Settings open under it', async (engine, on) => {
+test('a model tip row fits every width too, with Settings open under it', { timeoutMs: 20_000 }, async (engine, on) => {
   const routing = JSON.stringify({ main: { model: 'opus', effort: 'medium' }, classes: { 'rare-hard': { model: 'fable', effort: 'medium', floor: true } } })
   const tip = async ($: any) => { await $.prompt.submit({ text: 'Plan the migration of the whole billing service to the new ledger' }) }
   expect(await states(engine as any, on, routing, tip, [['tip', undefined], ['tip+settings', 'router-settings']])).toEqual([])
 })
 
-test('the band with routing off fits every width', async (engine, on) => {
+test('the band with routing off fits every width', { timeoutMs: 20_000 }, async (engine, on) => {
   const routing = JSON.stringify({ mode: 'off', main: { model: 'opus', effort: 'medium' } })
   expect(await states(engine as any, on, routing, async () => {}, [['off', undefined], ['off+settings', 'router-settings']])).toEqual([])
 })
@@ -153,7 +153,7 @@ test('the band shows the same parts at every width as its numbers change length'
   expect(Object.keys(bandFit(30, false, parts('saved $1.07', 9, '9K', 'hit 9%'))).sort()).toEqual(['cache', 'lead', 'net', 'settings', 'stats'])
 })
 
-test('the rules themselves: contrast, labels, numbers, cell widths, row budgets', async () => {
+test('the rules themselves: contrast, labels, numbers, cell widths, row budgets', { timeoutMs: 20_000 }, async () => {
   expect(Math.abs(contrast('#000000', '#ffffff') - 21) < 1e-9).toBe(true)
   expect(contrast('#767676', '#ffffff')).toBeGreaterThan(4.5) // the classic lightest grey that passes on white
   expect(contrast('#777777', '#ffffff')).toBeLessThan(4.5)

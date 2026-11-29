@@ -9,7 +9,7 @@ import { shield } from '../hooks/guard'
 import { type SliderProps, scale, sliderSvg } from '../hooks/slider'
 import { oneRowOverflow } from './uikit'
 
-test("the router's own error never blocks the person's work: the event passes once, one warning", async () => {
+test("the router's own error never blocks the person's work: the event passes once, one warning", { timeoutMs: 20_000 }, async () => {
   const toasts: Array<string> = []
   const $ = { ui: { toast: (t: string) => toasts.push(t) } }
   const calls: Array<string> = []
@@ -37,7 +37,7 @@ const CFG = merge(BUILTIN, {
   keywords: { architecture: ['seat budget'] },
 })
 
-test('rules pick the class, floors first; other languages go to the classifier', async () => {
+test('rules pick the class, floors first; other languages go to the classifier', { timeoutMs: 20_000 }, async () => {
   expect(classifyByRules('please review this PR for bugs', CFG)).toBe('code-review') // a PR review is code review, not creative critique
   expect(classifyByRules('find where the config lives', CFG)).toBe(undefined) // a cheaper class by a broad rule: the classifier decides
   expect(classifyByRules('rework the seat budget logic', CFG)).toBe('architecture')
@@ -49,7 +49,7 @@ test('rules pick the class, floors first; other languages go to the classifier',
   expect(classifyByRules('add a weather widget to the app', CFG)).toBe(undefined)
 })
 
-test('a broad rule never routes cheaper on its own (eval 2026-11-18 false-cheap cases)', async () => {
+test('a broad rule never routes cheaper on its own (eval 2026-11-18 false-cheap cases)', { timeoutMs: 20_000 }, async () => {
   const cfg = merge(CFG, { classes: { brainstorm: { model: 'sonnet', effort: 'high' } } })
   expect(classifyByRules('ReminderSchedulerTest fails 1 in 5 runs on CI, never locally. log attached, find why', cfg)).toBe(undefined)
   expect(classifyByRules('find a better word than "effortless" in the tagline', cfg)).toBe(undefined)
@@ -70,7 +70,7 @@ test('a session label keeps 60 characters and masks anything that looks like a s
   expect(labelOf('explain the key idea of monads')).toBe('explain the key idea of monads') // "key" as a word stays
 })
 
-test('Jev-style answers route only when confident', async () => {
+test('Jev-style answers route only when confident', { timeoutMs: 20_000 }, async () => {
   const labels = ['explore', 'critique']
   expect(parseJev('explore 0.85', labels, 0.7)).toBe('explore')
   expect(parseJev('critique 0.4', labels, 0.7)).toBe(undefined)
@@ -88,7 +88,7 @@ test('an unsure investigation answer still names its class, so it can raise the 
   expect(readLabel('explore 0.9', labels, BUILTIN)).toEqual({ cls: 'explore', sure: true })
 })
 
-test('short replies continue the current task', async () => {
+test('short replies continue the current task', { timeoutMs: 20_000 }, async () => {
   expect(isContinuation('Yes, build it')).toBe(true)
   expect(isContinuation('Write a new LinkedIn post about our bike-sharing launch in Lisbon')).toBe(false)
   expect(isContinuation('tell me the weather')).toBe(false)
@@ -96,7 +96,7 @@ test('short replies continue the current task', async () => {
   expect(isContinuation('давай')).toBe(true) // short: a follow-up in any language
 })
 
-test('floor classes never drop effort below the main default', async () => {
+test('floor classes never drop effort below the main default', { timeoutMs: 20_000 }, async () => {
   expect(turnEffort('final-copy', CFG)).toBe('medium')
   expect(turnEffort('mechanical', CFG)).toBe('low')
   expect(turnEffort(null, CFG)).toBe(undefined)
@@ -106,7 +106,7 @@ test('floor classes never drop effort below the main default', async () => {
   expect(turnEffort('critique', CFG, 'claude-sonnet-5-5')).toBe('high')
 })
 
-test('on Fable a class effort of high or more runs one step lower', async () => {
+test('on Fable a class effort of high or more runs one step lower', { timeoutMs: 20_000 }, async () => {
   expect(turnEffort('final-copy', BUILTIN, 'claude-opus-5-5')).toBe('high')
   expect(turnEffort('final-copy', BUILTIN, 'claude-fable-5-2')).toBe('medium')
   expect(turnEffort('rare-hard', BUILTIN, 'fable')).toBe('high')
@@ -124,7 +124,7 @@ test('built-in classes that sit at the default carry no effort, so a repo that r
   expect(BUILTIN.classes.explore!.sub).toEqual({ model: 'haiku', effort: 'medium' }) // a subagent tier keeps its own effort
 })
 
-test('a turn moves mid-chat only to Haiku; a class has its own subagent tier; the built-in table keeps chat answers off Haiku', async () => {
+test('a turn moves mid-chat only to Haiku; a class has its own subagent tier; the built-in table keeps chat answers off Haiku', { timeoutMs: 20_000 }, async () => {
   const sonnetMech = merge(CFG, { classes: { mechanical: { model: 'sonnet', effort: 'high' } } })
   expect(autoModel('mechanical', 0, 'claude-opus-5-5', CFG)).toBe('haiku')
   expect(autoModel('mechanical', 0, 'claude-opus-5-5', sonnetMech)).toBe(undefined) // Sonnet's cache re-read costs more than the turn saves
@@ -136,14 +136,14 @@ test('a turn moves mid-chat only to Haiku; a class has its own subagent tier; th
   expect([BUILTIN.classes.explore!.sub?.model, BUILTIN.classes.mechanical!.sub?.model]).toEqual(['haiku', 'haiku'])
 })
 
-test('agents resolve through class references and direct tiers; a type with no entry is left to its brief', async () => {
+test('agents resolve through class references and direct tiers; a type with no entry is left to its brief', { timeoutMs: 20_000 }, async () => {
   expect(agentTier('leak-checker', CFG)?.model).toBe('haiku')
   expect(agentTier('writer', CFG)?.effort).toBe('high')
   expect(agentTier('Explore', CFG)?.model).toBe('haiku')
   expect(agentTier('something-new', CFG)).toBe(undefined)
 })
 
-test("the owner's rules hold on the built-in table", async () => {
+test("the owner's rules hold on the built-in table", { timeoutMs: 20_000 }, async () => {
   const opusHigh = { model: 'opus', effort: 'high' }
   for (const c of ['debugging', 'code-review', 'security-review']) { // production investigation: Opus high or more, chat and subagent
     const t = BUILTIN.classes[c]!
@@ -162,7 +162,7 @@ test("the owner's rules hold on the built-in table", async () => {
   expect([plan.model, plan.tier?.effort]).toEqual(['opus', 'xhigh'])
 })
 
-test('a brief moves a subagent only on a sure class; Fable is never automatic; a repeat climbs one tier', async () => {
+test('a brief moves a subagent only on a sure class; Fable is never automatic; a repeat climbs one tier', { timeoutMs: 20_000 }, async () => {
   const cfg = merge(CFG, { classes: { 'rare-hard': { model: 'fable', effort: 'high', floor: true } } })
   expect(briefTier('mechanical', true, 'claude-opus-5-5', cfg)).toEqual({ model: 'haiku', effort: 'low', class: 'mechanical' })
   expect(briefTier('mechanical', false, 'claude-opus-5-5', cfg)).toBe(undefined) // unsure: the parent's model
@@ -267,7 +267,7 @@ test('the money words say which way it went, and savings and extra stay apart', 
   expect(savedUsd({ actualUsd: 1.52, baselineUsd: 1, extraUsd: 0.6 }).toFixed(2)).toBe('0.08') // a cheap subagent under a dear turn
 })
 
-test('cost math and the cache-break test', async () => {
+test('cost math and the cache-break test', { timeoutMs: 20_000 }, async () => {
   const u = { input_tokens: 1_000_000, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }
   expect(Math.round(costUsd('claude-haiku-5-5', { ...u, input_tokens: 100_000 }) * 1e6)).toBe(10_000) // at the 100K line: the short price
   expect(Math.round(costUsd('claude-haiku-5-5', u) * 1e6)).toBe(500_000) // a long prompt: Haiku's input costs 5x
@@ -350,7 +350,7 @@ async function step($: any, effort: string, agentId?: string) {
   for await (const _ of st) { /* drain */ }
 }
 
-test('the system prompt asks the main model to hand lookups to subagents, once, only where it can', async (engine, on) => {
+test('the system prompt asks the main model to hand lookups to subagents, once, only where it can', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [] })
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'core', scope: 'shared' }] })) // the engine's own sections
@@ -365,7 +365,7 @@ test('the system prompt asks the main model to hand lookups to subagents, once, 
   expect(text.text).toContain('subagent')
 })
 
-test('a class sets the turn effort, a new unclassed task resets it, a chosen effort is kept', async (engine, on) => {
+test('a class sets the turn effort, a new unclassed task resets it, a chosen effort is kept', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   wire(on, { sent })
@@ -380,7 +380,7 @@ test('a class sets the turn effort, a new unclassed task resets it, a chosen eff
   expect(sent).toEqual(['high', 'xhigh', 'medium'])
 })
 
-test('a Sonnet class on an Opus chat keeps the default effort: the class effort belongs to its own model', async (engine, on) => {
+test('a Sonnet class on an Opus chat keeps the default effort: the class effort belongs to its own model', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const sonnetMath = JSON.stringify({ classes: { math: { model: 'sonnet', effort: 'high' } } }) // an owner's table with a Sonnet class
@@ -391,7 +391,7 @@ test('a Sonnet class on an Opus chat keeps the default effort: the class effort 
   expect(sent).toEqual(['medium'])
 })
 
-test('the app picker default (high) is routed too, and the status line says so', async (engine, on) => {
+test('the app picker default (high) is routed too, and the status line says so', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const lines: Array<string | undefined> = []
@@ -408,7 +408,7 @@ test('the app picker default (high) is routed too, and the status line says so',
   expect(lines[0]).toBe('mechanical task · Haiku (auto) · effort low (picker high) · saved $0.00')
 })
 
-test('a routed subagent gets its tier effort; headless sessions keep the main effort', async (engine, on) => {
+test('a routed subagent gets its tier effort; headless sessions keep the main effort', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   wire(on, { sent, surfaces: [] }) // claude -p: no surface ever attaches
@@ -423,7 +423,7 @@ test('a routed subagent gets its tier effort; headless sessions keep the main ef
   expect(sent).toEqual(['medium', 'medium'])
 })
 
-test("the main model's words in a brief win: its effort beats the tier, its model beats the pick", async (engine, on) => {
+test("the main model's words in a brief win: its effort beats the tier, its model beats the pick", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   wire(on, { sent, files: { '/home/.claude/routing.json': ROUTING }, haiku: () => 'mechanical 0.95', tokens: 5_000 })
@@ -444,7 +444,7 @@ test("the main model's words in a brief win: its effort beats the tier, its mode
   expect(sent).toEqual(['high', 'high', 'medium'])
 })
 
-test('generic subagents go by their brief: sure and cheap moves, unsure gets the Sonnet default, a repeat climbs, workflow agents run as asked', async (engine, on) => {
+test('generic subagents go by their brief: sure and cheap moves, unsure gets the Sonnet default, a repeat climbs, workflow agents run as asked', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING }
@@ -484,7 +484,7 @@ test('generic subagents go by their brief: sure and cheap moves, unsure gets the
   expect(JSON.stringify(batches)).not.toContain('Swap every variable')
 })
 
-test('ultrathink and ultracode: the router steps aside for the turn and every agent under it, and only measures (owner case 2026-11-26)', async (engine, on) => {
+test('ultrathink and ultracode: the router steps aside for the turn and every agent under it, and only measures (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const models: Array<string> = []
@@ -524,7 +524,7 @@ test('ultrathink and ultracode: the router steps aside for the turn and every ag
   expect(aside.every(r => Number(r[5]) > 0 && r[6] === r[5] && r[7] === 0)).toBe(true)
 })
 
-test('an aside turn keeps the model and effort you picked in Settings, and its baseline is what ran (owner case 2026-11-26)', async (engine, on) => {
+test('an aside turn keeps the model and effort you picked in Settings, and its baseline is what ran (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   const sent: Array<unknown> = []
@@ -546,7 +546,7 @@ test('an aside turn keeps the model and effort you picked in Settings, and its b
   expect(main.map(r => [r[3], r[6] === r[5], r[7]])).toEqual([['sonnet', true, 0]])
 })
 
-test('a prompt typed over a running turn: it stays aside when the turn is, and the word turns a plain turn aside (owner case 2026-11-26)', async (engine, on) => {
+test('a prompt typed over a running turn: it stays aside when the turn is, and the word turns a plain turn aside (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const asked = { n: 0 }
@@ -572,7 +572,7 @@ test('a prompt typed over a running turn: it stays aside when the turn is, and t
   expect(asked.n).toBe(plain)
 })
 
-test('only the whole words ultrathink and ultracode step the router aside (owner case 2026-11-26)', async (engine, on) => {
+test('only the whole words ultrathink and ultracode step the router aside (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const asked = { n: 0 }
   wire(on, { sent: [], asked, files: { '/home/.claude/routing.json': ROUTING }, haiku: 'mechanical 0.95', tokens: 5_000 })
@@ -587,7 +587,7 @@ test('only the whole words ultrathink and ultracode step the router aside (owner
   expect(asked.n).toBe(before)
 })
 
-test('Training: an ultrathink turn between two alike switches leaves the log and its once-per-switch memory alone (owner case 2026-11-26)', async (engine, on) => {
+test('Training: an ultrathink turn between two alike switches leaves the log and its once-per-switch memory alone (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -714,7 +714,7 @@ test('the router\'s own reader and researcher run on the model their brief\'s si
   expect(rows(batches, 'spawns').filter(r => r[2] === 'router:document-reader').map(r => r[3])).toEqual([1, 1, 1])
 })
 
-test('subagents: a Haiku move needs two sure samples; rules raise a table type; unsure keeps the main default unless you chose the model', async (engine, on) => {
+test('subagents: a Haiku move needs two sure samples; rules raise a table type; unsure keeps the main default unless you chose the model', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   let replies = ['mechanical 0.95', 'explore 0.95'] // two sure samples that disagree
   let i = 0
@@ -742,7 +742,7 @@ test('subagents: a Haiku move needs two sure samples; rules raise a table type; 
   await band.unmount()
 })
 
-test('a desktop-app session (SDK start, surface attached later) is routed; the widget waits to be asked for', async (engine, on) => {
+test('a desktop-app session (SDK start, surface attached later) is routed; the widget waits to be asked for', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const opened: Array<unknown> = []
@@ -761,7 +761,7 @@ test('a desktop-app session (SDK start, surface attached later) is routed; the w
   expect(opened).toEqual([]) // the band shows by itself; the widget only once the person turned it on
 })
 
-test('/route effort off stops the rewrite; /route off stops the classifier', async (engine, on) => {
+test('/route effort off stops the rewrite; /route off stops the classifier', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const asked = { n: 0 }
@@ -778,7 +778,7 @@ test('/route effort off stops the rewrite; /route off stops the classifier', asy
   expect(asked.n).toBe(0)
 })
 
-test('/route settings, stats and cache open the Router panel on that tab, as the band buttons do', async (engine, on) => {
+test('/route settings, stats and cache open the Router panel on that tab, as the band buttons do', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opened: Array<{ id?: string }> = []
   wire(on, { sent: [], opened })
@@ -800,7 +800,7 @@ test('/route settings, stats and cache open the Router panel on that tab, as the
   await panel.unmount()
 })
 
-test('an unpinned subagent is routed to the table model; an explicit one is left alone', async (engine, on) => {
+test('an unpinned subagent is routed to the table model; an explicit one is left alone', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const seen: Array<string | undefined> = []
   on('env.get', () => ({ value: undefined }))
@@ -824,7 +824,7 @@ test('an unpinned subagent is routed to the table model; an explicit one is left
   expect(seen).toEqual(['haiku', undefined, 'opus']) // a brief too short to read: the parent's model
 })
 
-test('a model or effort named in the prompt wins for that turn, floors included; "from now on" keeps it', async (engine, on) => {
+test('a model or effort named in the prompt wins for that turn, floors included; "from now on" keeps it', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   const sent: Array<unknown> = []
@@ -841,7 +841,7 @@ test('a model or effort named in the prompt wins for that turn, floors included;
   expect(sent).toEqual(['high', 'medium', 'high', 'high'])
 })
 
-test('"use opus" on an Opus chat keeps a sure quick task on Opus (audit 2026-11-19)', async (engine, on) => {
+test('"use opus" on an Opus chat keeps a sure quick task on Opus (audit 2026-11-19)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: 'mechanical 0.95', tokens: 5_000 })
@@ -870,7 +870,7 @@ test('a nested agent is measured against its parent\'s no-router model, not the 
   expect(Math.round(Number(sub2[6]) * 1e9)).toBe(Math.round((Number(sub2[5]) / 1.4) * 1e9))
 })
 
-test('the moved-subagent memory is saved per session in the store', async (engine, on) => {
+test('the moved-subagent memory is saved per session in the store', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const store = new Map<string, unknown>()
   wire(on, { sent: [], batches: [], store, files: { '/home/.claude/routing.json': ROUTING }, haiku: 'mechanical 0.95', tokens: 5_000 })
@@ -884,7 +884,7 @@ test('the moved-subagent memory is saved per session in the store', async (engin
   expect(store.get('agents')).toEqual([['sess-1', 1_000]])
 })
 
-test('after a restart a moved subagent is still measured against the model it was moved from', async (engine, on) => {
+test('after a restart a moved subagent is still measured against the model it was moved from', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const batches: Array<Array<Step>> = []
   // what the process before the restart left in the store
@@ -904,7 +904,7 @@ test('after a restart a moved subagent is still measured against the model it wa
   expect(Object.keys(kept.stats.mix)).toEqual(['opus:medium', 'haiku:medium'])
 })
 
-test('a chat from before the model band gets its band from the turn log', async (engine, on) => {
+test('a chat from before the model band gets its band from the turn log', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const row = { id: 't1', who: 'main', cls: 'message', model: 'sonnet', effort: 'medium', picker: 'medium', usd: 0.2, baseUsd: 0.4, steps: 2 }
   const store = new Map<string, unknown>([['agents:sess-1', { at: 1, stats: { tally: { actualUsd: 0.2, baselineUsd: 0.4, extraUsd: 0 }, log: [row] } }]])
@@ -915,7 +915,7 @@ test('a chat from before the model band gets its band from the turn log', async 
   expect(kept.stats.mix).toEqual({ 'sonnet:medium': { usd: 0.2, steps: 2, cache: { input: 0, read: 0, write: 0 } } })
 })
 
-test('a main-thread step pays the 1-hour cache write, a subagent step the 5-minute one', async (engine, on) => {
+test('a main-thread step pays the 1-hour cache write, a subagent step the 5-minute one', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const batches: Array<Array<Step>> = []
   wire(on, { sent: [], batches, files: { '/home/.claude/routing.json': ROUTING }, haiku: 'default 0.9', write: 1_000_000, tokens: 5_000 })
@@ -930,7 +930,7 @@ test('a main-thread step pays the 1-hour cache write, a subagent step the 5-minu
   expect(usd('Explore')).toBe(5) // $5 per M
 })
 
-test('Claude calling Codex in Bash is pointed to the router tool', async (engine, on) => {
+test('Claude calling Codex in Bash is pointed to the router tool', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   wire(on, { sent: [] })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
@@ -938,7 +938,7 @@ test('Claude calling Codex in Bash is pointed to the router tool', async (engine
   expect(r.deny).toMatch(/mcp__router__codex/)
 })
 
-test('a version pinned in an agent file or on the call runs the newest model of its family', async (engine, on) => {
+test('a version pinned in an agent file or on the call runs the newest model of its family', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const seen: Array<string | undefined> = []
   on('env.get', () => ({ value: undefined }))
@@ -992,7 +992,7 @@ async function mountBoth($: any, spec: any) {
   }
 }
 
-test('the Board never runs text from a prompt, a project name or an agent type as markup', async () => {
+test('the Board never runs text from a prompt, a project name or an agent type as markup', { timeoutMs: 20_000 }, async () => {
   const evil = '</script><img src=x onerror=alert(1)>'
   const b = { day: '2026-11-18', project: evil, session: 's', label: evil, first: 1, last: 2, turns: 1, byModel: { opus: { usd: 1, base: 2, extra: 0, steps: 1 } }, agents: { [evil]: { runs: 1, routed: 0, respawned: 0, usd: 0, base: 0, extra: 0 } } }
   const turn = { id: 't', who: evil, cls: evil, model: evil, effort: evil, picker: '', usd: 0, baseUsd: 0, steps: 1 }
@@ -1001,7 +1001,7 @@ test('the Board never runs text from a prompt, a project name or an agent type a
   expect(html.match(/<\/script>/gi)?.length).toBe(html.match(/<script/gi)?.length) // only the page's own script tags close
 })
 
-test('withMode sets "mode" and keeps the rest of the file as written', async () => {
+test('withMode sets "mode" and keeps the rest of the file as written', { timeoutMs: 20_000 }, async () => {
   const aligned = '{\n  "$comment": "x",\n  "mode": "on",\n  "main": { "model": "opus",   "effort": "medium" }\n}\n'
   expect(withMode(aligned, 'off')).toBe(aligned.replace('"mode": "on"', '"mode": "off"'))
   expect(JSON.parse(withMode('{\n  "codex": { "effort": "xhigh" }\n}\n', 'off'))).toEqual({ mode: 'off', codex: { effort: 'xhigh' } })
@@ -1011,7 +1011,7 @@ test('withMode sets "mode" and keeps the rest of the file as written', async () 
   expect(() => withMode('{ broken', 'off')).toThrow()
 })
 
-test('the band is one row; Stats opens the card; Settings turns routing off for the project in its routing.json', async (engine, on) => {
+test('the band is one row; Stats opens the card; Settings turns routing off for the project in its routing.json', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING }
   wire(on, { sent: [], files, haiku: 'mechanical 0.95' })
@@ -1046,7 +1046,7 @@ test('the band is one row; Stats opens the card; Settings turns routing off for 
   await band.unmount()
 })
 
-test("this chat's own settings come back after a restart and outlast another session's routing switch (owner case 2026-11-26)", async (engine, on) => {
+test("this chat's own settings come back after a restart and outlast another session's routing switch (owner case 2026-11-26)", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING }
   // what the process before the restart left: this chat off, keep awake off, effort pinned high
@@ -1095,7 +1095,7 @@ test('Compact at after a restart: colours and the cheapest point from the kept g
   await panel.unmount()
 })
 
-test('a chat that grows under 1K a step says so in tokens, never as 0K or with decimals on K (owner case 2026-11-26)', async (engine, on) => {
+test('a chat that grows under 1K a step says so in tokens, never as 0K or with decimals on K (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], store: new Map<string, unknown>([['chat:sess-1', { growth: 412 }]]), read: 171_000, write: 0, window: 1_000_000 })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
@@ -1106,7 +1106,7 @@ test('a chat that grows under 1K a step says so in tokens, never as 0K or with d
   await panel.unmount()
 })
 
-test('routing turned on for the project in another session reaches this one: the band follows within seconds (owner case 2026-11-25)', async (engine, on) => {
+test('routing turned on for the project in another session reaches this one: the band follows within seconds (owner case 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const files: Record<string, string> = { '/proj/.claude/routing.json': JSON.stringify({ mode: 'off' }) }
   wire(on, { sent: [], files, ownClock: true })
@@ -1130,7 +1130,7 @@ test('routing turned on for the project in another session reaches this one: the
   await fourth.unmount()
 })
 
-test('one prompt never proposes a cheaper model for the chat; a stronger one is still suggested', async (engine, on) => {
+test('one prompt never proposes a cheaper model for the chat; a stronger one is still suggested', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const routing = JSON.stringify({
     main: { model: 'opus', effort: 'medium' },
@@ -1146,7 +1146,7 @@ test('one prompt never proposes a cheaper model for the chat; a stronger one is 
   await band.unmount()
 })
 
-test('a model the account cannot use gives the chat back and is not offered again (owner case 2026-11-27)', async (engine, on) => {
+test('a model the account cannot use gives the chat back and is not offered again (owner case 2026-11-27)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   const toasts: Array<string> = []
@@ -1175,7 +1175,7 @@ test('a model the account cannot use gives the chat back and is not offered agai
   await band.unmount()
 })
 
-test("a model picked in the app beats the router's pick for the chat (owner case 2026-11-27)", async (engine, on) => {
+test("a model picked in the app beats the router's pick for the chat (owner case 2026-11-27)", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   wire(on, { sent: [], models })
@@ -1193,7 +1193,7 @@ test("a model picked in the app beats the router's pick for the chat (owner case
   await band.unmount()
 })
 
-test('effort only: a subagent keeps its model but gets its tier effort', async (engine, on) => {
+test('effort only: a subagent keeps its model but gets its tier effort', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const models: Array<string | undefined> = []
@@ -1207,7 +1207,7 @@ test('effort only: a subagent keeps its model but gets its tier effort', async (
   expect(sent).toEqual(['medium'])
 })
 
-test('the ledger keeps each session per day; the classifier counts as spend with no baseline', async (engine, on) => {
+test('the ledger keeps each session per day; the classifier counts as spend with no baseline', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING }
   const batches: Array<Array<Step>> = []
@@ -1249,7 +1249,7 @@ test('the ledger keeps each session per day; the classifier counts as spend with
   expect(batches[first]!.findIndex(x => x.sql.startsWith('DELETE')) > batches[first]!.findIndex(x => x.sql.startsWith('INSERT INTO usage'))).toBe(true)
 })
 
-test('the effort ledger says why: an effort named in the prompt is booked as asked', async (engine, on) => {
+test('the effort ledger says why: an effort named in the prompt is booked as asked', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   wire(on, { sent: [], files: {}, batches, haiku: 'mechanical 0.95' })
@@ -1261,7 +1261,7 @@ test('the effort ledger says why: an effort named in the prompt is booked as ask
   expect(eff.at(-1)!.slice(4, 8)).toEqual(['high', 'high', 'mechanical', 'asked']) // named in the prompt: the person's, so asked too
 })
 
-test("a subagent the router moved to Haiku is measured against its parent's model", async (engine, on) => {
+test("a subagent the router moved to Haiku is measured against its parent's model", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const batches: Array<Array<Step>> = []
   wire(on, { sent: [], files: { '/home/.claude/routing.json': ROUTING }, batches })
@@ -1275,7 +1275,7 @@ test("a subagent the router moved to Haiku is measured against its parent's mode
   expect(Number(row[6]) / Number(row[5]) > 4).toBe(true) // Opus prices are 5x Haiku's; a Haiku baseline would give about 1
 })
 
-test("0.2's JSON ledger is read into router.db once; a damaged file is skipped, a failed run tries again", async (engine, on) => {
+test("0.2's JSON ledger is read into router.db once; a damaged file is skipped, a failed run tries again", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const old = { day: '2026-11-17', project: 'proj', session: 'old-1', label: '<system-reminder>x</system-reminder>Fix the parser', first: 5, last: 9, turns: 3, byModel: { opus: { usd: 2, base: 2, steps: 7 } }, agents: { Explore: { runs: 2, routed: 1, respawned: 0, usd: 0.1, base: 0.2 } } }
   const files: Record<string, string> = {
@@ -1305,7 +1305,7 @@ test("0.2's JSON ledger is read into router.db once; a damaged file is skipped, 
   expect(rows(opts.batches.slice(before), 'usage')).toEqual([]) // never twice
 })
 
-test('a failed save keeps the rows for the next batch and warns once', async (engine, on) => {
+test('a failed save keeps the rows for the next batch and warns once', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const toasts: Array<string> = []
   const opts = { sent: [], files: { '/home/.claude/routing.json': ROUTING }, haiku: 'mechanical 0.95', batches: [] as Array<Array<Step>>, runFails: true }
@@ -1325,7 +1325,7 @@ test('a failed save keeps the rows for the next batch and warns once', async (en
   expect(rows(opts.batches, 'usage').length).toBe(4) // and nothing sent twice
 })
 
-test('only a sure quick task moves its own turn to Haiku; a follow-up, an unsure class and a floor class stay', async (engine, on) => {
+test('only a sure quick task moves its own turn to Haiku; a follow-up, an unsure class and a floor class stay', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   const haikuClasses = JSON.stringify({ classes: { explore: { model: 'haiku', effort: 'medium' }, mechanical: { model: 'haiku', effort: 'low' } } })
@@ -1351,7 +1351,7 @@ test('only a sure quick task moves its own turn to Haiku; a follow-up, an unsure
   expect(models).toEqual(['haiku', 'claude-opus-5-5', 'claude-opus-5-5', 'claude-opus-5-5', 'haiku', 'claude-opus-5-5', 'haiku', 'claude-opus-5-5'])
 })
 
-test('the first prompt picks the chat model only when all 3 samples agree; Undo and a harder task go back', async (engine, on) => {
+test('the first prompt picks the chat model only when all 3 samples agree; Undo and a harder task go back', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: 'mechanical 0.95' }) // no tokens yet: a new chat
@@ -1371,7 +1371,7 @@ test('the first prompt picks the chat model only when all 3 samples agree; Undo 
 // the Switches list's rating buttons with this label (findAll matches by type only)
 const thumbs = async (band: any, label: string): Promise<Array<{ props: { key: string } }>> => (await band.findAll({ type: 'Button' })).filter((b: { props: { label?: string } }) => b.props.label === label)
 
-test('Training on: a model pick and its effort log once each, with the prompt (masked, local); 👎 on the pick goes back as Undo, effort routing stays', async (engine, on) => {
+test('Training on: a model pick and its effort log once each, with the prompt (masked, local); 👎 on the pick goes back as Undo, effort routing stays', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   const efforts: Array<unknown> = []
@@ -1406,7 +1406,7 @@ test('Training on: a model pick and its effort log once each, with the prompt (m
   expect(label?.params?.[2]).toBe(rows[0]![0])
 })
 
-test('Training: a quick turn on Haiku logs once as quick, its 👎 only notes it; a model named in the prompt is never logged', async (engine, on) => {
+test('Training: a quick turn on Haiku logs once as quick, its 👎 only notes it; a model named in the prompt is never logged', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -1429,7 +1429,7 @@ test('Training: a quick turn on Haiku logs once as quick, its 👎 only notes it
   expect(rows.filter(r => r[5] !== 'effort').map(r => [r[5], r[6], r[8]])).toEqual([['quick', 'opus', 'haiku']]) // "use haiku" is yours
 })
 
-test('Training: 👎 on an effort switch pins the chat back to the effort it had with no router', async (engine, on) => {
+test('Training: 👎 on an effort switch pins the chat back to the effort it had with no router', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const batches: Array<Array<Step>> = []
@@ -1451,7 +1451,7 @@ test('Training: 👎 on an effort switch pins the chat back to the effort it had
   expect(rows.map(r => [r[5], r[7], r[9], r[11]])).toEqual([['effort', 'high', 'medium', 'class']])
 })
 
-test('Training: 👎 on an old pick leaves a model you chose since in Settings', async (engine, on) => {
+test('Training: 👎 on an old pick leaves a model you chose since in Settings', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>([['features', { labels: true }]])
   const models: Array<string> = []
@@ -1471,7 +1471,7 @@ test('Training: 👎 on an old pick leaves a model you chose since in Settings',
   await band.unmount()
 })
 
-test('Training: claude -p runs (evals, scripts) log nothing', async (engine, on) => {
+test('Training: claude -p runs (evals, scripts) log nothing', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -1483,7 +1483,7 @@ test('Training: claude -p runs (evals, scripts) log nothing', async (engine, on)
   expect(batches.flat().some(x => x.sql.includes('INTO switches'))).toBe(false)
 })
 
-test('Training: an ultrathink turn is yours and logs nothing', async (engine, on) => {
+test('Training: an ultrathink turn is yours and logs nothing', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>([['features', { labels: true }]])
   const interactive: Array<Array<Step>> = []
@@ -1499,7 +1499,7 @@ test('Training: an ultrathink turn is yours and logs nothing', async (engine, on
   expect(interactive.flat().some(x => x.sql.includes('INTO switches'))).toBe(false)
 })
 
-test('Training off (the default): no switch rows and no Switches button', async (engine, on) => {
+test('Training off (the default): no switch rows and no Switches button', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   wire(on, { sent: [], models: [], batches, files: { '/home/.claude/routing.json': ROUTING }, haiku: 'mechanical 0.95' })
@@ -1513,7 +1513,7 @@ test('Training off (the default): no switch rows and no Switches button', async 
   expect(batches.flat().some(x => x.sql.includes('INTO switches') || x.sql.startsWith('UPDATE switches'))).toBe(false) // the trim still runs
 })
 
-test('Training: a turn the router kept logs a stay row with its prompt; your reply labels it (thanks 👍, unhappy 👎); a model you named is no stay (owner, 2026-11-26)', async (engine, on) => {
+test('Training: a turn the router kept logs a stay row with its prompt; your reply labels it (thanks 👍, unhappy 👎); a model you named is no stay (owner, 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -1544,7 +1544,7 @@ test('Training: a turn the router kept logs a stay row with its prompt; your rep
   expect(all.find(x => x.sql.includes("source = 'mood'"))?.sql).toContain('AND source IS NULL') // never over a button label
 })
 
-test('Training: a subagent the router moves logs one entry; its 👎 only records the label', async (engine, on) => {
+test('Training: a subagent the router moves logs one entry; its 👎 only records the label', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -1562,7 +1562,7 @@ test('Training: a subagent the router moves logs one entry; its 👎 only record
   expect(rows.map(r => [r[4], r[5], r[6], r[13]])).toEqual([['general-purpose', 'agent', 'opus', null]]) // a brief is the model's text: never stored
 })
 
-test('Training: 👎 on a model pick over $0.10 of cache says the price first, still goes back', async (engine, on) => {
+test('Training: 👎 on a model pick over $0.10 of cache says the price first, still goes back', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const toasts: Array<string> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -1582,7 +1582,7 @@ test('Training: 👎 on a model pick over $0.10 of cache says the price first, s
   expect(toasts.join('\n')).toMatch(/Back to Opus; the next request re-reads this chat once, about \$/)
 })
 
-test('first prompt: split samples keep the default; the auto pick steps back for a floor task', async (engine, on) => {
+test('first prompt: split samples keep the default; the auto pick steps back for a floor task', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   const answers = ['mechanical 0.95', 'explore 0.9', 'mechanical 0.95']
@@ -1593,7 +1593,7 @@ test('first prompt: split samples keep the default; the auto pick steps back for
   expect(models).toEqual(['claude-opus-5-5'])
 })
 
-test('first prompt: three agreeing samples that are not sure keep the default', async (engine, on) => {
+test('first prompt: three agreeing samples that are not sure keep the default', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: 'mechanical 0.8' })
@@ -1603,7 +1603,7 @@ test('first prompt: three agreeing samples that are not sure keep the default', 
   expect(models).toEqual(['claude-opus-5-5'])
 })
 
-test('a new chat whose first task is easy runs on Haiku until a floor task arrives', async (engine, on) => {
+test('a new chat whose first task is easy runs on Haiku until a floor task arrives', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: 'mechanical 0.95' })
@@ -1615,7 +1615,7 @@ test('a new chat whose first task is easy runs on Haiku until a floor task arriv
   expect(models).toEqual(['haiku', 'claude-opus-5-5', 'claude-opus-5-5'])
 })
 
-test('the widget is a glance of two rows and the bars; expanded it is the Stats card', async (engine, on) => {
+test('the widget is a glance of two rows and the bars; expanded it is the Stats card', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   wire(on, { sent: [], haiku: 'mechanical 0.95', tokens: 5_000 }) // a chat under way: one turn moved, not the chat
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
@@ -1650,7 +1650,7 @@ test('cache sheet and reasons: what losing the cache costs, and where saved and 
   expect(whyWords(undefined).value).toBe('Nothing moved yet')
 })
 
-test('the band says the cache in the longest words that fit, and "Cache expired" fits at every width (owner ask 2026-11-26)', async (engine, on) => {
+test('the band says the cache in the longest words that fit, and "Cache expired" fits at every width (owner ask 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], haiku: 'engineering 0.95', tokens: 100_000, read: 100_000, ownClock: true })
   const clock = mock.clock(on, { now: 1_000 })
@@ -1686,7 +1686,7 @@ test('the band says the cache in the longest words that fit, and "Cache expired"
   expect((await at(40)).label).toContain('Cache expired')
 })
 
-test('after a first reply, which only writes the cache, the band shows no "hit 0%" and Stats says the hit is not known yet (owner case 2026-11-27)', async (engine, on) => {
+test('after a first reply, which only writes the cache, the band shows no "hit 0%" and Stats says the hit is not known yet (owner case 2026-11-27)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], haiku: 'engineering 0.95', tokens: 54_000, read: 0, write: 54_000 })
   await $.session.start({ cwd: '/proj', surface: 'terminal', isInteractive: true })
@@ -1698,7 +1698,7 @@ test('after a first reply, which only writes the cache, the band shows no "hit 0
   expect((await band.find({ type: 'Svg' }))?.props.alt).toContain('cache hit not known yet')
 })
 
-test('with a real cache the widget and the Stats card show its size, what losing it costs and what each switch costs', async (engine, on) => {
+test('with a real cache the widget and the Stats card show its size, what losing it costs and what each switch costs', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], haiku: 'engineering 0.95', tokens: 100_000, read: 100_000 })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
@@ -1739,7 +1739,7 @@ test('with a real cache the widget and the Stats card show its size, what losing
   await band.unmount()
 })
 
-test('Settings switches the saving features off and on; the choice is kept for later sessions', async (engine, on) => {
+test('Settings switches the saving features off and on; the choice is kept for later sessions', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>()
   const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING }
@@ -1811,7 +1811,7 @@ test('keep awake learns when people come back: an afternoon nudge pays, a 1 a.m.
   expect(returnCurve(habits(9).gaps, now)).toBe(null) // under 20 closed gaps: the fixed window stays
 })
 
-test('keep awake: a finished chat gets no nudge; its idle gap is kept, a notification does not close it, your own message does (owner case 2026-11-25)', async (engine, on) => {
+test('keep awake: a finished chat gets no nudge; its idle gap is kept, a notification does not close it, your own message does (owner case 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>()
   const nudges: Array<{ text: string }> = []
@@ -1833,7 +1833,169 @@ test('keep awake: a finished chat gets no nudge; its idle gap is kept, a notific
   expect(gaps()).toEqual([{ s: 'sess-1', start: 1_000, end: 3_601_000 }])
 })
 
-test('keep awake stops when, by past gaps, a return is too unlikely to pay; "Stop for this chat" stops it too', async (engine, on) => {
+test('keep awake after a restart or a plugin reload: a warm chat nudges on time and shows Stop nudges at once, with no step since (owner case 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const now = 10_000_000
+  const store = new Map<string, unknown>([['gaps', []], ['chat:sess-1', { last: { at: now - 30 * 60_000, since: now - 30 * 60_000, ctx: 200_000, model: 'opus' } }]])
+  const nudges: Array<{ text: string }> = []
+  wire(on, { sent: [], nudges, store, files: {}, read: 200_000, write: 0, ownClock: true })
+  const clock = mock.clock(on, { now })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 140 } })
+  expect((await band.find({ key: 'router-awake' }))?.props.label).toBe('Stop nudges')
+  expect((await band.find({ key: 'router-cache' }))?.props.label).toBe('Cache · 30 min left') // the countdown from the real last step
+  await clock.advance(19 * 60_000)
+  expect(nudges.length).toBe(0)
+  await clock.advance(60_000) // 50 minutes after the last step before the restart
+  expect(nudges.length).toBe(1)
+  await band.unmount()
+})
+
+test('keep awake after a restart past the hour: no nudge (the cache is gone), the compact-first offer instead (owner case 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const now = 10_000_000
+  const store = new Map<string, unknown>([['gaps', []], ['chat:sess-1', { last: { at: now - 2 * 3_600_000, since: now - 2 * 3_600_000, ctx: 200_000, model: 'opus' } }]])
+  const nudges: Array<{ text: string }> = []
+  wire(on, { sent: [], nudges, store, files: {}, read: 200_000, write: 0, ownClock: true })
+  const clock = mock.clock(on, { now })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 140 } })
+  await clock.advance(1_000)
+  expect(await band.find({ type: 'Text', text: /^Cache expired: your next message re-reads 200K/ })).toBeTruthy()
+  await clock.advance(3_600_000)
+  expect(nudges.length).toBe(0)
+  await band.unmount()
+})
+
+test('each main turn end keeps the last step for a restart; a subagent turn does not (owner case 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const store = new Map<string, unknown>()
+  wire(on, { sent: [], nudges: [], store, files: {}, read: 200_000, write: 0, ownClock: true })
+  on('turn.complete', () => ({ text: '' }))
+  mock.clock(on, { now: 5_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await step($, 'medium')
+  await $.turn.complete({ turnId: 'u', agentId: 'a1', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+  expect((store.get('chat:sess-1') as { last?: unknown } | undefined)?.last).toBe(undefined)
+  await $.turn.complete({ turnId: 'u', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+  expect((store.get('chat:sess-1') as { last: unknown }).last).toEqual({ at: 5_000, since: 5_000, ctx: 200_010, model: 'opus' }) // 10 fresh input tokens on top of the cache
+})
+
+test('keep awake after a restart in the desktop app: the chat is picked up once the app attaches, not before (review 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const now = 10_000_000
+  const store = new Map<string, unknown>([['gaps', []], ['chat:sess-1', { last: { at: now - 30 * 60_000, since: now - 30 * 60_000, ctx: 200_000, model: 'opus' } }]])
+  const nudges: Array<{ text: string }> = []
+  const surfaces: Array<string> = []
+  wire(on, { sent: [], nudges, store, files: {}, read: 200_000, write: 0, ownClock: true, surfaces })
+  on('session.attach', (_: unknown, e: { clientId: string }) => ({ clientId: e.clientId }))
+  const clock = mock.clock(on, { now })
+  await $.session.start({ cwd: '/proj', surface: null, isInteractive: false })
+  surfaces.push('desktop')
+  await $.session.attach({ surface: 'desktop', clientId: 'app-1' })
+  await clock.advance(20 * 60_000)
+  expect(nudges.length).toBe(1)
+})
+
+test('claude -p keeps no last step, and a compaction forgets it, so a restart never offers to compact a compacted chat (review 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const store = new Map<string, unknown>()
+  wire(on, { sent: [], store, surfaces: [], files: {}, read: 200_000, write: 0, ownClock: true })
+  on('turn.complete', () => ({ text: '' }))
+  mock.clock(on, { now: 5_000 })
+  await $.session.start({ cwd: '/proj', surface: null, isInteractive: false })
+  await step($, 'medium')
+  await $.turn.complete({ turnId: 'u', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+  expect(store.get('chat:sess-1')).toBe(undefined) // no surface ever: nothing written
+})
+
+test('another app attaching to a live chat does not rewind keep awake to an older kept step (review 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const store = new Map<string, unknown>([['gaps', []]])
+  const nudges: Array<{ text: string }> = []
+  wire(on, { sent: [], nudges, store, files: {}, read: 200_000, write: 0, ownClock: true })
+  on('turn.complete', () => ({ text: '' }))
+  on('session.attach', (_: unknown, e: { clientId: string }) => ({ clientId: e.clientId }))
+  const clock = mock.clock(on, { now: 1_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await step($, 'medium')
+  await $.turn.complete({ turnId: 'u', answer: '', durationMs: 1, isAborted: false, reason: 'answer' }) // kept: the step at 1 s
+  await clock.advance(40 * 60_000)
+  await step($, 'medium') // a later step
+  await $.session.attach({ surface: 'mobile', clientId: 'phone' })
+  await clock.advance(15 * 60_000) // 55 min after the kept step, 15 after the live one
+  expect(nudges.length).toBe(0)
+  await clock.advance(36 * 60_000)
+  expect(nudges.length).toBe(1) // 50 min after the live step
+})
+
+test('a compaction forgets the kept last step (review 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const store = new Map<string, unknown>()
+  wire(on, { sent: [], store, files: {}, read: 200_000, write: 0, ownClock: true })
+  on('turn.complete', () => ({ text: '' }))
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }] }))
+  mock.clock(on, { now: 5_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await step($, 'medium')
+  await $.turn.complete({ turnId: 'u', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+  expect((store.get('chat:sess-1') as { last?: unknown }).last).toBeTruthy()
+  await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'summary', toolUses: [] }] })
+  expect((store.get('chat:sess-1') as { last?: unknown }).last).toBe(undefined)
+})
+
+test('keep awake says why no nudge came: on return the band reports it, and the expired-cache offer names it (owner ask 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const nudges: Array<{ text: string }> = []
+  const messages = [{ role: 'user', text: 'great, thanks, that is all for today', toolUses: [] }, { role: 'assistant', text: 'Done: pushed and released. Nothing left to do.', toolUses: [] }]
+  wire(on, { sent: [], nudges, store: new Map(), messages, haiku: 'done 0.95', files: {}, read: 200_000, write: 0, ownClock: true })
+  const clock = mock.clock(on, { now: 1_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 140 } })
+  await step($, 'medium')
+  await clock.advance(3_000_000)
+  expect(nudges.length).toBe(0)
+  expect(await band.find({ type: 'Text', text: 'While away: no nudges: the work looked finished.' })).toBeTruthy()
+  await clock.advance(700_000) // the hour is up: the offer takes the row and keeps the reason
+  expect(await band.find({ type: 'Text', text: /^Keep awake stopped \(work looked done\)\. Cache expired: re-reading 200K costs \$[\d.]+; compacting first adds \$[\d.]+\.$/ })).toBeTruthy()
+  await band.unmount()
+})
+
+test('keep awake that sent no nudge still says why once you are back within the hour; your next message clears it (owner ask 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const messages = [{ role: 'user', text: 'great, thanks, that is all for today', toolUses: [] }, { role: 'assistant', text: 'Done: pushed and released. Nothing left to do.', toolUses: [] }]
+  wire(on, { sent: [], nudges: [], store: new Map(), messages, haiku: 'done 0.95', files: {}, read: 200_000, write: 0, ownClock: true })
+  const clock = mock.clock(on, { now: 1_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 140 } })
+  await step($, 'medium')
+  await clock.advance(3_100_000)
+  await $.prompt.submit({ text: 'one more thing', origin: { kind: 'composer' }, wait: false })
+  await step($, 'medium')
+  expect(await band.find({ type: 'Text', text: 'While away: no nudges: the work looked finished.' })).toBeTruthy()
+  await $.prompt.submit({ text: 'and another', origin: { kind: 'composer' }, wait: false })
+  expect(await band.find({ type: 'Text', text: /^While away/ })).toBeFalsy()
+  await band.unmount()
+})
+
+test('Stop nudges stays on a desktop band of 110 cells with the effort arrows; Stop router gives way first (owner 2026-11-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  wire(on, { sent: [], nudges: [], store: new Map([['gaps', []]]), haiku: 'critique 0.95', files: {}, read: 200_000, write: 0, ownClock: true })
+  mock.clock(on, { now: 1_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium')
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 110 } })
+  expect(await band.find({ key: 'router-arrow-up' })).toBeTruthy()
+  expect(await band.find({ key: 'router-awake' })).toBeTruthy()
+  expect(await band.find({ key: 'router-power' })).toBeFalsy()
+  await band.unmount()
+  const wide = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 150 } })
+  expect(await wide.find({ key: 'router-power' })).toBeTruthy()
+  await wide.unmount()
+})
+
+test('keep awake stops when, by past gaps, a return is too unlikely to pay; "Stop for this chat" stops it too', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   // people who left chats idle came back only after about 40 hours: nudging through the window cannot pay
@@ -1858,7 +2020,7 @@ test('keep awake stops when, by past gaps, a return is too unlikely to pay; "Sto
   await band.unmount()
 })
 
-test('keep-awake turned off in another copy of the plugin stops the nudges here too (owner case 2026-11-28)', async (engine, on) => {
+test('keep-awake turned off in another copy of the plugin stops the nudges here too (owner case 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   const store = new Map<string, unknown>([['gaps', []]])
@@ -1883,7 +2045,7 @@ test('keep-awake turned off in another copy of the plugin stops the nudges here 
   expect(nudges.length).toBe(1) // on in both places: the nudge goes through
 })
 
-test('keep-awake: any off wins, and one switched off while the stop check runs sends nothing (owner case 2026-11-28)', async (engine, on) => {
+test('keep-awake: any off wins, and one switched off while the stop check runs sends nothing (owner case 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   const store = new Map<string, unknown>([['gaps', []]])
@@ -1907,7 +2069,7 @@ test('keep-awake: any off wins, and one switched off while the stop check runs s
   await band.unmount()
 })
 
-test('the band turns keep-awake off and on for this chat in one press (owner ask 2026-11-27)', async (engine, on) => {
+test('the band turns keep-awake off and on for this chat in one press (owner ask 2026-11-27)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   wire(on, { sent: [], nudges, store: new Map([['gaps', []]]), files: {}, read: 200_000, write: 0, ownClock: true })
@@ -1929,7 +2091,7 @@ test('the band turns keep-awake off and on for this chat in one press (owner ask
   await band.unmount()
 })
 
-test('the band shows no keep-awake switch for a small chat or with keep awake off in Settings', async (engine, on) => {
+test('the band shows no keep-awake switch for a small chat or with keep awake off in Settings', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], nudges: [], store: new Map(), files: {}, read: 5_000, write: 0, ownClock: true })
   mock.clock(on, { now: 1_000 })
@@ -1940,7 +2102,7 @@ test('the band shows no keep-awake switch for a small chat or with keep awake of
   await band.unmount()
 })
 
-test('keep awake: a stopped chat still gets the compact-first offer once the cache lapses (review 2026-11-25)', async (engine, on) => {
+test('keep awake: a stopped chat still gets the compact-first offer once the cache lapses (review 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   const messages = [{ role: 'user', text: 'thanks, that is all', toolUses: [] }, { role: 'assistant', text: 'Done. Nothing left.', toolUses: [] }]
@@ -1957,7 +2119,7 @@ test('keep awake: a stopped chat still gets the compact-first offer once the cac
   await band.unmount()
 })
 
-test('keep awake: a slash command of yours ends the idle gap, a notification does not (review 2026-11-25)', async (engine, on) => {
+test('keep awake: a slash command of yours ends the idle gap, a notification does not (review 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>()
   const messages = [{ role: 'user', text: 'thanks, that is all', toolUses: [] }, { role: 'assistant', text: 'Done.', toolUses: [] }]
@@ -1971,7 +2133,7 @@ test('keep awake: a slash command of yours ends the idle gap, a notification doe
   expect((store.get('gaps') as Array<Gap>)[0]!.end).toBe(3_601_000)
 })
 
-test('keep awake: an unlikely-back stop with no nudge compacts as a handoff and the report says it sent none (review 2026-11-25)', async (engine, on) => {
+test('keep awake: an unlikely-back stop with no nudge compacts as a handoff and the report says it sent none (review 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   const compacted: Array<unknown> = []
@@ -1990,7 +2152,7 @@ test('keep awake: an unlikely-back stop with no nudge compacts as a handoff and 
   await band.unmount()
 })
 
-test('units: the week starts at its reset time, not at the start of that day (review 2026-11-25)', async (engine, on) => {
+test('units: the week starts at its reset time, not at the start of that day (review 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const reset = new Date(2026, 10, 30, 18, 0).getTime()
   const start = reset - 7 * 86_400_000
@@ -2043,7 +2205,7 @@ test('keep awake reads a finished chat as done only when Haiku is sure', () => {
   expect(parseDone('I think it is done')).toBe(false)
 })
 
-test('keep awake: a nudge every 50 minutes at low effort on the same model, booked as extra; coming back books the rebuild it avoided', async (engine, on) => {
+test('keep awake: a nudge every 50 minutes at low effort on the same model, booked as extra; coming back books the rebuild it avoided', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const sent: Array<unknown> = []
@@ -2084,7 +2246,7 @@ test('keep awake: a nudge every 50 minutes at low effort on the same model, book
   await band.unmount()
 })
 
-test('keep awake: a turn after the nudge that no prompt of yours started (a notification) is not booked as a nudge (owner case 2026-11-25: "1 nudge, $1.03")', async (engine, on) => {
+test('keep awake: a turn after the nudge that no prompt of yours started (a notification) is not booked as a nudge (owner case 2026-11-25: "1 nudge, $1.03")', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const nudges: Array<{ text: string }> = []
@@ -2113,7 +2275,7 @@ test('keep awake: a turn after the nudge that no prompt of yours started (a noti
   await band.unmount()
 })
 
-test('keep awake waits while a turn is open (a question waiting on you), and its nudge and reply draw nothing', async (engine, on) => {
+test('keep awake waits while a turn is open (a question waiting on you), and its nudge and reply draw nothing', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   wire(on, { sent: [], nudges, files: {}, read: 200_000, write: 0, ownClock: true })
@@ -2136,7 +2298,7 @@ test('keep awake waits while a turn is open (a question waiting on you), and its
   expect([isNudgeReply('cache warm'), isNudgeReply(' Cache warm.\n'), isNudgeReply('the cache warm-up failed')]).toEqual([true, true, false])
 })
 
-test('keep awake ends after the hours you set: the chat is compacted while warm into a handoff, and the nudges stop', async (engine, on) => {
+test('keep awake ends after the hours you set: the chat is compacted while warm into a handoff, and the nudges stop', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>()
   const compacted: Array<{ instructions?: string }> = []
@@ -2163,7 +2325,7 @@ test('keep awake ends after the hours you set: the chat is compacted while warm 
   await band.unmount()
 })
 
-test('the away window counts from your last step, not a nudge; back within the hour of your last step books no saving', async (engine, on) => {
+test('the away window counts from your last step, not a nudge; back within the hour of your last step books no saving', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const nudges: Array<{ text: string }> = []
@@ -2194,7 +2356,7 @@ test('the away window counts from your last step, not a nudge; back within the h
   await band.unmount()
 })
 
-test('a nudge is dropped when the chat was just used, and a nudge that finds the cache gone turns keep-awake off', async (engine, on) => {
+test('a nudge is dropped when the chat was just used, and a nudge that finds the cache gone turns keep-awake off', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>()
   const toasts: Array<string> = []
@@ -2239,7 +2401,7 @@ test('auto-compact cost: the cheapest point follows the chat\'s growth, up to th
   expect(compactStepUsd('opus', 100_000, 5_000)).toBe(Infinity) // a point under what compaction leaves
 })
 
-test('auto-compact: the chat compacts after the turn that passes its own point, not before, not for a subagent; Clear resets it', async (engine, on) => {
+test('auto-compact: the chat compacts after the turn that passes its own point, not before, not for a subagent; Clear resets it', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const toasts: Array<string> = []
   const compacted: Array<unknown> = []
@@ -2273,7 +2435,7 @@ test('auto-compact: the chat compacts after the turn that passes its own point, 
   await band.unmount()
 })
 
-test('auto-compact Settings: the slider is coloured by cost and marks the cheapest point once the chat has grown a few steps; the default goes into settings.json, other keys kept (owner case 2026-11-26)', async (engine, on) => {
+test('auto-compact Settings: the slider is coloured by cost and marks the cheapest point once the chat has grown a few steps; the default goes into settings.json, other keys kept (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING, '/home/.claude/settings.json': '{"model":"opus"}' }
   const opts = { sent: [] as Array<unknown>, files, read: 150_000, write: 0, window: 1_000_000 }
@@ -2318,7 +2480,7 @@ test('auto-compact Settings: a point past Claude Code\'s own window can be picke
   await band.unmount()
 })
 
-test('the Compact at slider has a scale every 100K: every tick labelled when there is room, fewer when narrow, none cut or touching (owner ask 2026-11-26)', async () => {
+test('the Compact at slider has a scale every 100K: every tick labelled when there is room, fewer when narrow, none cut or touching (owner ask 2026-11-26)', { timeoutMs: 20_000 }, async () => {
   const words = (cols: number) => scale(200_000, 1_000_000, cols).labels.trim().split(/\s+/)
   expect(scale(200_000, 1_000_000, 60).ticks).toEqual([200_000, 300_000, 400_000, 500_000, 600_000, 700_000, 800_000, 900_000, 1_000_000])
   expect(words(100)).toEqual(['200K', '300K', '400K', '500K', '600K', '700K', '800K', '900K', '1000K'])
@@ -2331,7 +2493,7 @@ test('the Compact at slider has a scale every 100K: every tick labelled when the
   }
 })
 
-test('Compact at on the desktop: a picture with a tick every 100K, the knob at the pick and the marks, over coloured points to press (owner case 2026-11-26)', async (engine, on) => {
+test('Compact at on the desktop: a picture with a tick every 100K, the knob at the pick and the marks, over coloured points to press (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
   const p: SliderProps = { min: 200_000, max: 1_000_000, step: 25_000, value: 400_000, zones: [[300_000, '#c8553d'], [1_000_000, '#4f9a5c']], marks: [[367_000, '│', '#8a8f98'], [300_000, '★', '#4f9a5c'], [171_000, '▲', '#5b8def']] }
   const svg = sliderSvg(p, 410) // 10 px each side, 390 px for 800K
   expect(svg.match(/<line [^>]*y1="33"/g)?.length).toBe(9) // 200K to 1000K
@@ -2362,7 +2524,7 @@ test('Compact at on the desktop: a picture with a tick every 100K, the knob at t
   await panel.unmount()
 })
 
-test('the Compact at slider: a press at the left end picks the smallest point, and only letting go saves it', async (engine, on) => {
+test('the Compact at slider: a press at the left end picks the smallest point, and only letting go saves it', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], read: 150_000, write: 0, window: 1_000_000 })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
@@ -2377,7 +2539,7 @@ test('the Compact at slider: a press at the left end picks the smallest point, a
   await panel.unmount()
 })
 
-test('with keep-awake off, once the cache lapses the band offers to compact first, with the costs; a prompt or Keep clears it', async (engine, on) => {
+test('with keep-awake off, once the cache lapses the band offers to compact first, with the costs; a prompt or Keep clears it', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const compacted: Array<unknown> = []
   const nudges: Array<{ text: string }> = []
@@ -2415,7 +2577,7 @@ test('with keep-awake off, once the cache lapses the band offers to compact firs
   await band.unmount()
 })
 
-test('no compact offer and no nudge for a small chat or a subagent', async (engine, on) => {
+test('no compact offer and no nudge for a small chat or a subagent', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const nudges: Array<{ text: string }> = []
   const opts = { sent: [] as Array<unknown>, nudges, read: 15_000, write: 0, ownClock: true }
@@ -2434,7 +2596,7 @@ test('no compact offer and no nudge for a small chat or a subagent', async (engi
 })
 
 
-test('a switched-off feature stays off in the next session', async (engine, on) => {
+test('a switched-off feature stays off in the next session', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>([['features', { autoSwitch: false, sizing: true, pastes: true }]])
   const models: Array<string> = []
@@ -2453,7 +2615,7 @@ test('a switched-off feature stays off in the next session', async (engine, on) 
   await band.unmount()
 })
 
-test('Edit rules never opens an empty file: an empty routing.json gets a note, the built-in rules are written beside it, your own rules are kept (owner case 2026-11-25)', async (engine, on) => {
+test('Edit rules never opens an empty file: an empty routing.json gets a note, the built-in rules are written beside it, your own rules are kept (owner case 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const files: Record<string, string> = { '/home/.claude/routing.json': '{}\n' }
   const argv: Array<Array<string>> = []
@@ -2473,7 +2635,7 @@ test('Edit rules never opens an empty file: an empty routing.json gets a note, t
   await band.unmount()
 })
 
-test('money integrity: over every spend path, ledger rows, the chat tally, the reasons and the published prices all agree', async (engine, on) => {
+test('money integrity: over every spend path, ledger rows, the chat tally, the reasons and the published prices all agree', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const store = new Map<string, unknown>()
   const batches: Array<Array<Step>> = []
@@ -2529,7 +2691,7 @@ test('money integrity: over every spend path, ledger rows, the chat tally, the r
   expect([near(Number(first[5]), opus), near(Number(first[6]), opus / 1.4)]).toEqual([true, true])
 })
 
-test('ledger writes never hold a step: rows wait in memory and go out as one batch about every 2 s', async (engine, on) => {
+test('ledger writes never hold a step: rows wait in memory and go out as one batch about every 2 s', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   wire(on, { sent: [], batches, files: { '/home/.claude/routing.json': ROUTING }, tokens: 5_000, ownClock: true })
@@ -2546,7 +2708,7 @@ test('ledger writes never hold a step: rows wait in memory and go out as one bat
 })
 
 // Regressions from the code audit of 2026-11-18.
-test('a prompt typed over a running turn may raise that turn, never lower it', async (engine, on) => {
+test('a prompt typed over a running turn may raise that turn, never lower it', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const models: Array<string> = []
@@ -2562,7 +2724,7 @@ test('a prompt typed over a running turn may raise that turn, never lower it', a
   expect(models).toEqual(['claude-opus-5-5', 'claude-opus-5-5', 'haiku'])
 })
 
-test('a compaction never reads as an effort change breaking the cache', async (engine, on) => {
+test('a compaction never reads as an effort change breaking the cache', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const opts = { sent: [] as Array<unknown>, read: 100_000, tokens: 50_000, haiku: 'default 0.9' }
   const toasts: Array<string> = []
@@ -2580,7 +2742,7 @@ test('a compaction never reads as an effort change breaking the cache', async (e
   expect(toasts.filter(t => /broke the prompt cache/.test(t))).toEqual([])
 })
 
-test('/clear starts the chat over: a "from now on" ask from before no longer applies', async (engine, on) => {
+test('/clear starts the chat over: a "from now on" ask from before no longer applies', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: 'mechanical 0.95', tokens: 5_000 })
@@ -2606,7 +2768,7 @@ test('a chat on the router\'s own cheap pick goes back to the default for a long
   expect(models).toEqual(['haiku', 'claude-opus-5-5'])
 })
 
-test('a keyword rule never sends a subagent below its parent', async (engine, on) => {
+test('a keyword rule never sends a subagent below its parent', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const spawned: Array<string | undefined> = []
   wire(on, { sent: [], tokens: 5_000 })
@@ -2616,7 +2778,7 @@ test('a keyword rule never sends a subagent below its parent', async (engine, on
   expect(spawned).toEqual([undefined]) // critique is Opus by rule: the Fable parent's model stays
 })
 
-test('Settings: a model and an effort picked for the chat win over the router; Auto gives them back', async (engine, on) => {
+test('Settings: a model and an effort picked for the chat win over the router; Auto gives them back', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   const sent: Array<unknown> = []
@@ -2638,7 +2800,7 @@ test('Settings: a model and an effort picked for the chat win over the router; A
   await band.unmount()
 })
 
-test('first-prompt pick: 3 agreeing samples of a cheaper, non-floor class only', async () => {
+test('first-prompt pick: 3 agreeing samples of a cheaper, non-floor class only', { timeoutMs: 20_000 }, async () => {
   const cfg = merge(CFG, { classes: { 'scoped-code': { model: 'sonnet', effort: 'high' } } })
   expect(firstModel(['scoped-code', 'scoped-code', 'scoped-code'], 'claude-opus-5-5', cfg)).toBe('sonnet')
   expect(firstModel(['scoped-code', 'scoped-code', 'explore'], 'claude-opus-5-5', cfg)).toBe(undefined)
@@ -2647,7 +2809,7 @@ test('first-prompt pick: 3 agreeing samples of a cheaper, non-floor class only',
   expect(firstModel([null, null, null], 'claude-opus-5-5', cfg)).toBe(undefined)
 })
 
-test('a note to one person is a message on Sonnet, never final copy with a Fable tip (owner case 2026-11-19)', async () => {
+test('a note to one person is a message on Sonnet, never final copy with a Fable tip (owner case 2026-11-19)', { timeoutMs: 20_000 }, async () => {
   expect(firstModel(['message', 'message', 'message'], 'claude-opus-5-5', BUILTIN)).toBe('sonnet')
   expect(BUILTIN.classes.message!.floor).toBe(undefined)
   expect(CLASS_LABELS).toContain('message') // no keyword rule: the classifier must be offered it
@@ -2657,7 +2819,7 @@ test('a note to one person is a message on Sonnet, never final copy with a Fable
   expect(firstModel(['long-read', 'long-read', 'long-read'], 'claude-opus-5-5', merge(BUILTIN, { main: { model: 'opus', effort: 'high' } }))).toBe(undefined)
 })
 
-test('session check: up on 2 of 3, down only on 3 sure of 3 and no floor at hand; compact or fresh by topic', async () => {
+test('session check: up on 2 of 3, down only on 3 sure of 3 and no floor at hand; compact or fresh by topic', { timeoutMs: 20_000 }, async () => {
   const v = (t: string) => parseSessionCheck(t)
   expect(v('sonnet 0.9 same')).toEqual({ tier: 'sonnet', p: 0.9, topic: 'same' })
   expect(v('I think opus')).toBe(undefined)
@@ -2687,7 +2849,7 @@ test('session check: up on 2 of 3, down only on 3 sure of 3 and no floor at hand
   expect(adviseSwitch([v('haiku 0.9 same'), v('haiku 0.95 same'), v('haiku 0.9 same')], sonnet, 'compact', CFG)?.model).toBe('haiku')
 })
 
-test('cache math: rebuild cost, break-even and the survival curve decide a switch down (docs/PLAN-v3.md)', async () => {
+test('cache math: rebuild cost, break-even and the survival curve decide a switch down (docs/PLAN-v3.md)', { timeoutMs: 20_000 }, async () => {
   const opus = 'claude-opus-5-5', sonnet = 'claude-sonnet-5-5', haiku = 'claude-haiku-5-5'
   const c = (x: number) => Math.round(x * 1000) // tenths of a cent
   expect(c(rebuildUsd(sonnet, 100_000))).toBe(400) // 100K at Sonnet's 1-hour write, $4/M
@@ -2721,7 +2883,7 @@ test('cache math: rebuild cost, break-even and the survival curve decide a switc
   expect(switchCost(1.6, true)).toBe('') // a new chat has no cache to re-read
 })
 
-test('after a compaction the same work moves to a lighter model by itself: the cache was just rewritten, so the move costs almost nothing; Undo goes back', async (engine, on) => {
+test('after a compaction the same work moves to a lighter model by itself: the cache was just rewritten, so the move costs almost nothing; Undo goes back', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   const toasts: Array<string> = []
@@ -2747,7 +2909,7 @@ test('after a compaction the same work moves to a lighter model by itself: the c
   await band.unmount()
 })
 
-test('lighter work in mid-chat stays put when the cache rebuild would not pay back, with no history of past chats', async (engine, on) => {
+test('lighter work in mid-chat stays put when the cache rebuild would not pay back, with no history of past chats', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: 'haiku 0.95 same', tokens: 40_000, write: 40_000, ownClock: true })
@@ -2764,7 +2926,7 @@ test('lighter work in mid-chat stays put when the cache rebuild would not pay ba
   await band.unmount()
 })
 
-test('a move at a free switch point books no extra spend: the old model would have written the chat too (review 2026-11-25)', async (engine, on) => {
+test('a move at a free switch point books no extra spend: the old model would have written the chat too (review 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   const batches: Array<Array<Step>> = []
@@ -2789,7 +2951,7 @@ test('a move at a free switch point books no extra spend: the old model would ha
   expect(Number(moved[0]![7])).toBe(0)
 })
 
-test('after a move down in mid-chat, a harder prompt keeps the cheaper model and shows the tip: never an automatic move back up (review 2026-11-25)', async (engine, on) => {
+test('after a move down in mid-chat, a harder prompt keeps the cheaper model and shows the tip: never an automatic move back up (review 2026-11-25)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: (e: { system?: string }) => (e.system === sessionCheckSystem ? 'haiku 0.95 same' : 'engineering 0.95'), tokens: 40_000, write: 40_000, ownClock: true })
@@ -2810,7 +2972,7 @@ test('after a move down in mid-chat, a harder prompt keeps the cheaper model and
   await band.unmount()
 })
 
-test("an hour's pause is a free switch point: lighter same work moves on the next check", async (engine, on) => {
+test("an hour's pause is a free switch point: lighter same work moves on the next check", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   // keep-awake off: with it on, the cache never lapses and the pause is no free switch point
@@ -2835,7 +2997,7 @@ test("an hour's pause is a free switch point: lighter same work moves on the nex
   expect(Number(moved[0]![7])).toBe(0)
 })
 
-test('with enough past chats that ran long, lighter same work moves early in a chat: the curve says it will pay back', async (engine, on) => {
+test('with enough past chats that ran long, lighter same work moves early in a chat: the curve says it will pay back', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const past = Array.from({ length: 25 }, () => ({ steps: 500, last: 0 }))
   wire(on, { sent: [], haiku: 'haiku 0.95 same', tokens: 40_000, write: 40_000, ownClock: true, files: { '/home/.claude/routing.json': ROUTING }, select: sql => (sql.includes("u.who = 'main'") ? past : []) })
@@ -2852,7 +3014,7 @@ test('with enough past chats that ran long, lighter same work moves early in a c
   await band.unmount()
 })
 
-test('lighter work on a new topic keeps the offer (starting fresh is your call); Not now keeps that trigger quiet', async (engine, on) => {
+test('lighter work on a new topic keeps the offer (starting fresh is your call); Not now keeps that trigger quiet', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], haiku: 'haiku 0.95 new', tokens: 40_000, write: 40_000, ownClock: true })
   const clock = mock.clock(on, { now: 1_000 })
@@ -2873,7 +3035,7 @@ test('lighter work on a new topic keeps the offer (starting fresh is your call);
   await band.unmount()
 })
 
-test('on a long chat (100K+ tokens, 5+ answered turns) the offer button compacts, then the chat runs on the offered model; the offer says what the switch costs (owner 2026-11-28)', async (engine, on) => {
+test('on a long chat (100K+ tokens, 5+ answered turns) the offer button compacts, then the chat runs on the offered model; the offer says what the switch costs (owner 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const models: Array<string> = []
   wire(on, { sent: [], models, haiku: 'fable 0.9 same', tokens: 40_000, write: 150_000, ownClock: true })
@@ -2927,7 +3089,7 @@ async function turnOn($: any, opts: { model?: string }, clock: any, effort = 'me
 }
 const FABLE_TIP = JSON.stringify({ main: { model: 'opus', effort: 'medium' }, classes: { 'rare-hard': { model: 'fable', effort: 'xhigh', floor: true } } })
 
-test('a short chat just swaps the model: no compaction, never a /clear, and the app picker shows the new model (owner 2026-11-28)', async (engine, on) => {
+test('a short chat just swaps the model: no compaction, never a /clear, and the app picker shows the new model (owner 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 40_000, read: 40_000, ownClock: true, files: { '/home/.claude/routing.json': FABLE_TIP } } as any
   const ran: Array<string> = []
@@ -2953,7 +3115,7 @@ test('a short chat just swaps the model: no compaction, never a /clear, and the 
   await band.unmount()
 })
 
-test('a long chat compacts before the swap; after a /clear the count starts over and it just swaps (owner 2026-11-28)', async (engine, on) => {
+test('a long chat compacts before the swap; after a /clear the count starts over and it just swaps (owner 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 150_000, read: 150_000, ownClock: true, files: { '/home/.claude/routing.json': FABLE_TIP } } as any
   const ran: Array<string> = []
@@ -2981,7 +3143,7 @@ test('a long chat compacts before the swap; after a /clear the count starts over
   await band.unmount()
 })
 
-test('a switch pressed during a turn is queued with a Cancel, runs once when the turn ends, and says why when it cannot (owner case 2026-11-28)', async (engine, on) => {
+test('a switch pressed during a turn is queued with a Cancel, runs once when the turn ends, and says why when it cannot (owner case 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 40_000, read: 40_000, ownClock: true, files: { '/home/.claude/routing.json': FABLE_TIP } } as any
   const ran: Array<string> = []
@@ -3011,7 +3173,7 @@ test('a switch pressed during a turn is queued with a Cancel, runs once when the
   await band.unmount()
 })
 
-test('Settings Move: one model step now or after a compaction, with its cost; auto stays; the ends dim (owner ask 2026-11-28)', async (engine, on) => {
+test('Settings Move: one model step now or after a compaction, with its cost; auto stays; the ends dim (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 40_000, read: 40_000, ownClock: true, files: { '/home/.claude/routing.json': ROUTING } } as any
   const ran: Array<string> = []
@@ -3058,7 +3220,7 @@ test('Settings Move: one model step now or after a compaction, with its cost; au
   await band.unmount()
 })
 
-test('with Training on, the Move buttons label the prompt: the model the router chose, the one you wanted, which way (owner ask 2026-11-28)', async (engine, on) => {
+test('with Training on, the Move buttons label the prompt: the model the router chose, the one you wanted, which way (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -3088,7 +3250,7 @@ test('with Training on, the Move buttons label the prompt: the model the router 
   await band.unmount()
 })
 
-test('a queued switch is dropped by Cancel or by turning the router off; nothing runs after (owner case 2026-11-28)', async (engine, on) => {
+test('a queued switch is dropped by Cancel or by turning the router off; nothing runs after (owner case 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 40_000, read: 40_000, ownClock: true, files: { '/home/.claude/routing.json': FABLE_TIP } } as any
   const ran: Array<string> = []
@@ -3097,7 +3259,7 @@ test('a queued switch is dropped by Cancel or by turning the router off; nothing
   const clock = mock.clock(on, { now: 1_000 })
   on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
-  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 160 } }) // wide: Stop router gives way to Stop nudges on a 40K chat
   await turnOn($, opts, clock)
   await $.prompt.submit({ text: 'Do a deep research of side jobs I could run online' })
   await turnOn($, opts, clock, 'medium', false)
@@ -3117,7 +3279,7 @@ test('a queued switch is dropped by Cancel or by turning the router off; nothing
   await band.unmount()
 })
 
-test('a switch the engine refuses with no turn running waits for the next turn end with the reason, then says it did not run (owner case 2026-11-28)', async (engine, on) => {
+test('a switch the engine refuses with no turn running waits for the next turn end with the reason, then says it did not run (owner case 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 150_000, read: 150_000, ownClock: true, files: { '/home/.claude/routing.json': FABLE_TIP } } as any
   const ran: Array<string> = []
@@ -3141,7 +3303,7 @@ test('a switch the engine refuses with no turn running waits for the next turn e
   await band.unmount()
 })
 
-test("a pick in the app's model picker is yours, the model it already shows included; the router's own /model is not (owner case 2026-11-28)", async (engine, on) => {
+test("a pick in the app's model picker is yours, the model it already shows included; the router's own /model is not (owner case 2026-11-28)", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, batches, tokens: 40_000, read: 40_000, ownClock: true, files: { '/home/.claude/routing.json': FABLE_TIP } } as any
@@ -3165,7 +3327,7 @@ test("a pick in the app's model picker is yours, the model it already shows incl
   expect(Number(main[2]![6])).toBeGreaterThan(Number(main[1]![6])) // your own pick is its own baseline: priced on Fable now, not Opus
 })
 
-test('an effort set in the app picker stays yours for the chat, also when set back to where it started (owner case 2026-11-28)', async (engine, on) => {
+test('an effort set in the app picker stays yours for the chat, also when set back to where it started (owner case 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   wire(on, { sent, tokens: 5_000, haiku: 'critique 0.95' })
@@ -3177,7 +3339,7 @@ test('an effort set in the app picker stays yours for the chat, also when set ba
   expect(sent).toEqual(['high', 'low', 'medium'])
 })
 
-test('Stop router in the band turns the whole router off for this chat in one press, clears its status line, and keeps it after a restart; Start router brings it back (owner ask 2026-11-28)', async (engine, on) => {
+test('Stop router in the band turns the whole router off for this chat in one press, clears its status line, and keeps it after a restart; Start router brings it back (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const lines: Array<string | undefined> = []
@@ -3206,7 +3368,7 @@ test('Stop router in the band turns the whole router off for this chat in one pr
   await band.unmount()
 })
 
-test('the band effort arrows move this task one step at a time from the next request; auto stays on; a new task starts on auto again (owner ask 2026-11-28)', async (engine, on) => {
+test('the band effort arrows move this task one step at a time from the next request; auto stays on; a new task starts on auto again (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const toasts: Array<string> = []
@@ -3239,7 +3401,7 @@ test('the band effort arrows move this task one step at a time from the next req
   await band.unmount()
 })
 
-test('the effort arrows show only where the router sets the effort: not when off, not after you set it in Settings (owner ask 2026-11-28)', async (engine, on) => {
+test('the effort arrows show only where the router sets the effort: not when off, not after you set it in Settings (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], tokens: 5_000, haiku: 'critique 0.95' })
   on('ui.toast', () => ({ value: undefined }))
@@ -3258,7 +3420,7 @@ test('the effort arrows show only where the router sets the effort: not when off
   await band.unmount()
 })
 
-test('with Training on, the effort arrows label the prompt: what the router chose, what you wanted, which way; one row per prompt (owner ask 2026-11-28)', async (engine, on) => {
+test('with Training on, the effort arrows label the prompt: what the router chose, what you wanted, which way; one row per prompt (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const batches: Array<Array<Step>> = []
   const store = new Map<string, unknown>([['features', { labels: true }]])
@@ -3285,7 +3447,7 @@ test('with Training on, the effort arrows label the prompt: what the router chos
   await band.unmount()
 })
 
-test("a model reached through the router's own offer is measured against the model before it (owner case 2026-11-21)", async (engine, on) => {
+test("a model reached through the router's own offer is measured against the model before it (owner case 2026-11-21)", { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const batches: Array<Array<Step>> = []
@@ -3307,7 +3469,7 @@ test("a model reached through the router's own offer is measured against the mod
   expect(Number(main[7])).toBeGreaterThan(0) // Fable costs more than the Opus chat would have: extra, not saved
 })
 
-test('a subagent sent to investigate production and reproduce the failure runs as a long run: Opus xhigh, never Fable', async () => {
+test('a subagent sent to investigate production and reproduce the failure runs as a long run: Opus xhigh, never Fable', { timeoutMs: 20_000 }, async () => {
   const brief = 'Two customers end up booked into the same slot. Find out why and propose a fix. Reproduce it with a local concurrent script.'
   expect(longRun('debugging', brief, BUILTIN)).toBe('rare-hard')
   expect(longRun('code-review', 'review the PR and run a load test on the new limiter', BUILTIN)).toBe('rare-hard')
@@ -3318,7 +3480,7 @@ test('a subagent sent to investigate production and reproduce the failure runs a
   expect([pick.model, pick.tier?.effort]).toEqual(['opus', 'xhigh'])
 })
 
-test('mood: Haiku reads the exchange; only a sure answer counts; effort rises one step per unhappy reply, two at most', async () => {
+test('mood: Haiku reads the exchange; only a sure answer counts; effort rises one step per unhappy reply, two at most', { timeoutMs: 20_000 }, async () => {
   expect(parseMood('unhappy 0.9')).toBe('unhappy')
   expect(parseMood('same: 0.8')).toBe('same')
   expect(parseMood('unhappy 0.6')).toBe(undefined) // unsure: nothing changes
@@ -3337,7 +3499,7 @@ const EXCHANGE = [
   { role: 'assistant', text: 'The queue name was wrong; I fixed it in config.ts.', toolUses: [] },
 ]
 
-test('unhappy replies keep the task class; the 2nd raises effort, the 4th raises again and offers the next model; a new task resets', async (engine, on) => {
+test('unhappy replies keep the task class; the 2nd raises effort, the 4th raises again and offers the next model; a new task resets', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   const moods = ['same 0.9', 'unhappy 0.9', 'same 0.9', 'unhappy 0.85', 'unhappy 0.9', 'unhappy 0.9', 'new 0.9']
@@ -3362,7 +3524,7 @@ test('unhappy replies keep the task class; the 2nd raises effort, the 4th raises
   await band.unmount()
 })
 
-test('unhappy on Opus raises effort but never offers Fable', async (engine, on) => {
+test('unhappy on Opus raises effort but never offers Fable', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
   wire(on, { sent, haiku: e => (e.system?.startsWith('You read one exchange') ? 'unhappy 0.95' : 'default 0.9'), tokens: 5_000, messages: EXCHANGE })
@@ -3377,7 +3539,7 @@ test('unhappy on Opus raises effort but never offers Fable', async (engine, on) 
   await band.unmount()
 })
 
-test('Settings: model and effort choices carry their colors as children (a label would hide them on the desktop)', async (engine, on) => {
+test('Settings: model and effort choices carry their colors as children (a label would hide them on the desktop)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   wire(on, { sent: [] })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })

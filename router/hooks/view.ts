@@ -8,13 +8,16 @@ export const about = (n: number) => (n > 0 && n < 0.005 ? 'under $0.01' : `about
 // What a switch offer says it costs: the new model writes the chat to its own cache once (less after compacting).
 // The offer after an hour away: resuming re-reads everything anyway; compacting first adds a little and saves per step.
 // At most 120 cells each (tests/uikit.ts LIMITS.row): one line on a wide band, two on a narrow one.
-export const coldWords = (c: { cache: number; resume: number; extra: number; perStep: number; payback: number }) =>
-  `Cache expired: your next message re-reads ${Math.round(c.cache / 1000)}K tokens (${money(c.resume)}). Compacting first adds ${money(c.extra)}, paid back in ${c.payback} steps.`
+// stop: keep awake chose not to nudge (owner ask 2026-11-29: say why), in short words so the row stays under 120 cells
+const STOP_SHORT = { done: 'work looked done', unlikely: 'return unlikely' } as const
+export const coldWords = (c: { cache: number; resume: number; extra: number; perStep: number; payback: number }, stop?: keyof typeof STOP_SHORT) => stop
+  ? `Keep awake stopped (${STOP_SHORT[stop]}). Cache expired: re-reading ${Math.round(c.cache / 1000)}K costs ${money(c.resume)}; compacting first adds ${money(c.extra)}.`
+  : `Cache expired: your next message re-reads ${Math.round(c.cache / 1000)}K tokens (${money(c.resume)}). Compacting first adds ${money(c.extra)}, paid back in ${c.payback} steps.`
 // Keep-awake's report while you were away: what the nudges cost against re-reading the chat, and the compaction if any.
 export const STOP_WORDS = { done: 'the work looked finished', unlikely: 'a return this late is unlikely' } as const
 const nudges = (n: number) => `${n} ${n === 1 ? 'nudge' : 'nudges'}`
 export const awayWords = (a: { pings: number; usd: number; rebuild: number; compacted: boolean; back?: boolean; saved?: number; stop?: keyof typeof STOP_WORDS }, hours: number) =>
-  a.stop && !a.back
+  a.stop && (!a.back || !a.pings) // with no nudge, the reason is the whole report, also once you are back
     ? `While away: ${a.pings ? `${nudges(a.pings)} kept the cache warm (${money(a.usd)}), then stopped` : 'no nudges'}${a.compacted ? ' and compacted the chat' : ''}: ${STOP_WORDS[a.stop]}.`
     : a.back && !a.compacted
     ? `While away: ${nudges(a.pings)} kept the cache warm for ${money(a.usd)}${a.saved ? `, saving about ${money(a.saved)} of re-reading` : ' (back within the hour, so no re-read was due)'}.`

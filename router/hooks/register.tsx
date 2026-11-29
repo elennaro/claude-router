@@ -621,16 +621,17 @@ async function compactChat($: EngineInterface, s: State, skipped: string, instru
   s.prev = NO_PREV
   s.lastContext = 0
   s.seg = { ctx: 0, steps: 0 }
+  await forgetLast($, s)
   return true
 }
 
 // Keep awake: 50 minutes after each main step (a nudge's too), nudge the chat so its cache stays warm, until the away
 // window ends; then compact it while warm into a handoff and stop. Off, too small, or past the hour (the machine slept):
 // the compact-first offer once the cache has lapsed. Deterministic and in the background: nothing waits on it.
-function arm($: EngineInterface, s: State, model: string) {
+function arm($: EngineInterface, s: State, model: string, delay = AWAKE_PING_MS) {
   s.coldTimer?.cancel()
   // a timer that outlives its session must not throw
-  s.coldTimer = $.clock.after(AWAKE_PING_MS, () => { void tick($, s, model).catch(() => undefined) })
+  s.coldTimer = $.clock.after(delay, () => { void tick($, s, model).catch(() => undefined) })
 }
 // Keep-awake's two switches (everywhere, this chat), in this copy's atoms and in the store: a copy of this module still
 // running after a reload (an update) keeps its own atoms, and the store is what every copy shares. Any off wins, so
@@ -659,7 +660,8 @@ async function tick($: EngineInterface, s: State, model: string) {
     if (s.prev.at !== last || s.openTurn || s.switching) return // the chat was used while Haiku read it: that step re-arms the timer
     if (stop) {
       s.awakeStop = stop
-      if ((await read($, away))?.pings) await update($, away, (a): Away | null => (a ? { ...a, stop } : null))
+      // kept even with no nudge sent, so the band can say why none came (owner ask 2026-11-29)
+      await update($, away, (a): Away => ({ pings: a?.pings ?? 0, usd: a?.usd ?? 0, rebuild: a?.rebuild ?? rebuildUsd(model, s.lastContext), compacted: a?.compacted ?? false, stop }))
       // unlikely back soon but likely later: a warm handoff still beats re-reading it all on return
       const fam = family(model)
       if (stop === 'unlikely') {
@@ -933,9 +935,29 @@ async function status($: EngineInterface, s: State): Promise<string> {
 // and bring back the widget if they kept it open last time. The band above the prompt needs nothing.
 async function seat($: EngineInterface, s: State) {
   if (s.headless && (await $.session.surfaces()).length > 0) s.headless = false
-  if (s.headless || s.paneOpened) return
+  if (s.headless) return
+  await resumeAwake($, s)
+  if (s.paneOpened) return
   s.paneOpened = true
   if ((await $.store.get('widget')) === true) await showWidget($, true)
+}
+
+// A compaction leaves the kept last step stale (its size and time): a restart must not offer to compact it again.
+const forgetLast = ($: EngineInterface, s: State) => (s.headless ? undefined : keepChat($, s, { last: undefined }))
+// Run from seat(): once a surface is there (the desktop starts with none) and after the settings are loaded.
+async function resumeAwake($: EngineInterface, s: State) {
+  const p = ((await $.store.get(`chat:${s.session}`).catch(() => undefined)) ?? {}) as ChatPrefs
+  // A restart or a plugin reload starts this module over: without its last step the chat had no nudges and no Stop
+  // nudges button until you typed in it again (owner case 2026-11-29). Warm: nudge on time; past the hour: the offer.
+  const l = p.last
+  if (l && !s.prev.at) { // a chat already stepping in this copy (another app attaching) keeps its own time
+    s.prev = { ...NO_PREV, at: l.at, model: family(l.model) }
+    s.lastContext = l.ctx
+    s.awakeSince = l.since
+    const now = await $.clock.now()
+    if (now - l.at < CACHE_LIFE_MS) arm($, s, l.model, Math.max(0, l.at + AWAKE_PING_MS - now))
+    else await armCold($, s, l.model, now)
+  }
 }
 
 // The band's buttons open the Router panel on a tab: a pane of its own, so nothing grows above the prompt.
@@ -1210,7 +1232,8 @@ async function setChat($: EngineInterface, s: State, mode: ChatMode) {
 
 // This chat's own settings (routing mode, keep awake, compact point, effort pick) go to the plugin store per session:
 // $.state survives a hot reload but not a restart, and a resumed chat should come back as it was left.
-type ChatPrefs = { mode?: ChatMode | null; awake?: boolean; compactAt?: number | null; effort?: string | null; growth?: number }
+// last: the main chat's last step, so a restart or a plugin reload picks keep awake up where it was (owner case 2026-11-29)
+type ChatPrefs = { mode?: ChatMode | null; awake?: boolean; compactAt?: number | null; effort?: string | null; growth?: number; last?: { at: number; since: number; ctx: number; model: string } }
 const CHATS_KEPT = 50 // sessions; older ones are dropped
 async function keepChat($: EngineInterface, s: State, patch: ChatPrefs) {
   if (!s.session || s.session === 'session') return
@@ -1367,6 +1390,7 @@ export const register: Register = on => {
     s.prev = NO_PREV // the cache starts over: the next steps say nothing about effort
     s.lastContext = 0 // the old size is gone; the next step tells the new one (and a moved step gets no warm-cache credit)
     s.seg = { ctx: 0, steps: 0 }
+    await forgetLast($, s)
     if (!s.switching) $.clock.after(500, async () => { await sessionCheck($, s, 'compact') })
     return r
   }))
@@ -1379,6 +1403,7 @@ export const register: Register = on => {
     if (e.agentId === undefined && !s.pinging && !e.isAborted) s.answered = (s.answered ?? 0) + 1
     if (e.agentId === undefined) { s.pinging = false; s.ownPrompt = false }
     const r = await go(e)
+    if (e.agentId === undefined && s.prev.at && !s.headless && s.cfg.mode !== 'off') await keepChat($, s, { last: { at: s.prev.at, since: s.awakeSince, ctx: s.lastContext, model: s.prev.model } })
     // between turns: a switch pressed during this one, else this chat's own compact point; then the picker catches up
     if (e.agentId === undefined && s.cfg.mode !== 'off' && !s.headless) $.clock.after(500, async () => { await (s.waiting ? runWaiting($, s) : autoCompact($, s)); await syncPicker($, s) })
     return r
@@ -1843,7 +1868,7 @@ export const register: Register = on => {
     if (left && !s.minuteTick) s.minuteTick = $.clock.after(60_000, () => { s.minuteTick = undefined; $.ui.invalidate('ui.render') })
 
     // What fits decides the words (owner ask 2026-11-26: "cache expired" must fit; bandFit counts numbers at their widest
-    // so nothing comes and goes as they tick). Optional parts by priority: keep awake, Board, Switches, the longer cache
+    // so nothing comes and goes as they tick). Optional parts by priority: effort arrows, keep awake, Stop router, Board, Switches, the longer cache
     // words, the hit. Board and Switches are also tabs of the panel, so nothing is lost.
     const behind = Object.values((await read($, tools))?.tools ?? {}).some(x => x.isBehind)
     const undoLabel = f.v.isOn && picked.by === 'auto' && picked.model ? `Picked ${pretty(picked.model)} for this chat · Undo` : ''
@@ -1863,11 +1888,12 @@ export const register: Register = on => {
       { key: 'update', forms: behind ? ['Update available'] : [], button: true, required: true },
       { key: 'stats', forms: ['Stats'], button: true, required: true },
       { key: 'settings', forms: ['Settings'], button: true, required: true },
-      { key: 'power', forms: [power], button: true },
       // the effort arrows: two 1-cell buttons 2 cells off the effort, in place of the lead's ' (auto)'; on the desktop that
       // nets about one 4-character button (its padding is the most of it)
       { key: 'arrows', forms: shownEffort ? ['‹‹‹‹'] : [], button: true },
       { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true },
+      // owner 2026-11-29: Stop router gives way first (it is also Settings > This chat > Routing), so Stop nudges stays
+      { key: 'power', forms: [power], button: true },
       { key: 'board', forms: ['Board'], button: true },
       { key: 'switches', forms: f.feats.labels ? ['Switches'] : [], button: true },
       { key: 'cache', forms: !f.v.isOn || left === undefined ? ['Cache'] : left === 0 ? ['Cache expired'] : [`Cache ${K} · ${left} min left`, `Cache · ${left} min left`, 'Cache'], button: true, required: true },
@@ -1946,7 +1972,7 @@ export const register: Register = on => {
     const coldRow = lapsed
       ? (
           <Box key="router-cold" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width={e.props.bodyColumns}>
-            <Text color="warning" wrap="wrap">{coldWords(lapsed)}</Text>
+            <Text color="warning" wrap="wrap">{coldWords(lapsed, (await read($, away))?.stop)}</Text>
             <Button key="router-cold-compact" variant="primary" label="Compact first" onPress={() => switchChat($, s, null)} />
             <Button key="router-cold-keep" plain dimColor label="Keep it all" onPress={() => update($, cold, () => null)} />
           </Box>

@@ -2,6 +2,12 @@
 
 Newest first. Update with `/plugin marketplace update claude-router`, then `/plugin update router@claude-router`, then restart Claude Code.
 
+## 0.9.17: keep awake you can follow
+
+- **After a restart or a plugin update** keep awake picks up each chat where it was: a warm chat is nudged on time, counted from its real last step, and **Stop nudges** shows at once. Before, nothing was nudged and the button was hidden until you typed in that chat again.
+- **It says why no nudge came**: "While away: no nudges: the work looked finished." (or a return looked unlikely); after the hour the expired-cache offer starts with the reason.
+- **Stop nudges stays on the band**: when room is short, **Stop router** goes first (it is also in Settings). The order kept is the effort arrows, **Stop nudges**, **Stop router**, then **Board**.
+
 ## 0.9.16: move the model a step from Settings
 
 - **Move** in Settings → *This chat*: the next model down or up (Haiku, Sonnet, Opus, Fable), **Now** (a plain swap) or **After compact** (compacts first, whatever the length), each with its cost. Auto stays on. A press while Claude answers is queued. At Haiku or Fable the button dims.
