@@ -155,6 +155,20 @@ export function marginIssues(tree: Node): Array<string> {
   })
   return out
 }
+// Framed buttons stacked with no air between lines touch on the desktop, where a frame fills its whole line (owner case
+// 2026-11-29, a screenshot of Settings): a wrapping row of them needs a rowGap, and a column of such rows a gap.
+const framed = (n: Node) => (n.children ?? []).filter(isNode).some(c => c.type === 'Button' && !c.props?.plain)
+export function wrapGapIssues(tree: Node, surface = 'terminal'): Array<string> {
+  const out: Array<string> = []
+  if (surface !== 'desktop') return out // a terminal button is one line of text: a blank line between them reads as a break
+  walk(tree, n => {
+    if (n.type !== 'Box') return
+    const air = Number(n.props?.rowGap ?? n.props?.gap ?? 0)
+    if (n.props?.flexWrap === 'wrap' && framed(n) && air < 1) out.push(`${String(n.props?.key ?? 'row')}: framed buttons wrap with no rowGap`)
+    if (n.props?.flexDirection === 'column' && (n.children ?? []).filter(isNode).filter(framed).length >= 2 && air < 1) out.push(`${String(n.props?.key ?? 'column')}: rows of framed buttons stacked with no gap`)
+  })
+  return out
+}
 // The band redraws as numbers change ("9 min" to "41 min", "$9.99" to "$10.00"): on the desktop's proportional font
 // every digit must be one width, or the row shifts each minute. A Button's label can't be tabular: draw a number in a
 // Button as a tabular Text child.

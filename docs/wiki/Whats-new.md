@@ -2,6 +2,10 @@
 
 Newest first. Update with `/plugin marketplace update claude-router`, then `/plugin update router@claude-router`, then restart Claude Code.
 
+## 0.9.18: Settings rows breathe
+
+In the desktop app, buttons that wrap onto a second line (Settings choices, **Move**, the panel tabs, the band's offers) now have a line of air between rows instead of touching. A UI check now fails any wrapping row of framed buttons without it.
+
 ## 0.9.17: keep awake you can follow
 
 - **After a restart or a plugin update** keep awake picks up each chat where it was: a warm chat is nudged on time, counted from its real last step, and **Stop nudges** shows at once. Before, nothing was nudged and the button was hidden until you typed in that chat again.

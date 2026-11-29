@@ -3,7 +3,7 @@ import { expect, test } from 'claude-code/testing'
 declare const console: { log: (line: string) => void } // the test runner prints it; the strict config has no DOM or Node types
 
 import { type BandPart, bandFit } from '../hooks/view'
-import { type Node, LIMITS, cells, choiceIssues, contrast, labelIssues, marginIssues, numberIssues, oneRowOverflow, overfullRows, repeatIssues, tabularIssues, textOf, walk } from './uikit'
+import { type Node, LIMITS, cells, choiceIssues, contrast, wrapGapIssues, labelIssues, marginIssues, numberIssues, oneRowOverflow, overfullRows, repeatIssues, tabularIssues, textOf, walk } from './uikit'
 
 const ROUTING = JSON.stringify({ main: { model: 'opus', effort: 'medium' }, classes: { mechanical: { model: 'haiku', effort: 'low' } } })
 const USAGE = { model: 'claude-opus-5-5', input_tokens: 4000, output_tokens: 800, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 2000 }
@@ -62,7 +62,7 @@ function audit(tree: Node, state: string, surface: string, width: number): Array
     // the band's lead is one glyph and a word, as the bands it stacks with ("● full"); two glyphs side by side are noise
     if (n.props?.key === 'router-row' && (textOf(n).match(/[●■]/g) ?? []).length > 1) out.push(`router-row: more than one glyph ("${textOf(n).slice(0, 30)}")`)
   })
-  out.push(...overfullRows(tree, width, surface), ...choiceIssues(tree), ...marginIssues(tree))
+  out.push(...overfullRows(tree, width, surface), ...choiceIssues(tree), ...marginIssues(tree), ...wrapGapIssues(tree, surface))
   return [...new Set(out)].map(x => `${state} · ${surface} · ${width}: ${x}`).filter(x => !KNOWN.some(k => k.test(x)))
 }
 // Findings seen when the kit landed and not fixed yet: a ratchet. A fix deletes its line; nothing is ever added here.
@@ -185,6 +185,9 @@ test('the rules themselves: contrast, labels, numbers, cell widths, row budgets'
   const pick = (plain: boolean): Node => ({ type: 'Box', props: { key: 'router-model', flexDirection: 'row', columnGap: 2 }, children: [{ type: 'Button', props: { key: 'router-model-auto', variant: 'primary', label: 'Auto' } }, { type: 'Button', props: { key: 'router-model-opus', ...(plain ? { plain: true } : {}), label: 'Opus' } }, { type: 'Button', props: { key: 'router-model-no', plain: true, label: 'Not now' } }, { type: 'Button', props: { key: 'router-hide', plain: true, label: 'Hide' } }] })
   expect(choiceIssues(pick(true))).toHaveLength(1)
   expect(choiceIssues(pick(false))).toEqual([]) // "Not now" is a way out, "Hide" another group
+  expect(wrapGapIssues({ type: 'Box', props: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 1 }, children: [{ type: 'Button', props: { label: 'On' } }] }, 'desktop')).toHaveLength(1)
+  expect(wrapGapIssues({ type: 'Box', props: { flexDirection: 'row', flexWrap: 'wrap', columnGap: 1, rowGap: 1 }, children: [{ type: 'Button', props: { label: 'On' } }] }, 'desktop')).toEqual([])
+  expect(wrapGapIssues({ type: 'Box', props: { flexDirection: 'row', flexWrap: 'wrap' }, children: [{ type: 'Button', props: { label: 'On' } }] }, 'terminal')).toEqual([])
   expect(marginIssues({ type: 'Box', props: { flexDirection: 'row', gap: 2 }, children: [{ type: 'Box', props: { marginRight: 2 }, children: ['x'] }] })).toHaveLength(1)
   expect(marginIssues({ type: 'Box', props: { flexDirection: 'column', gap: 1 }, children: [{ type: 'Box', props: { marginLeft: 13 }, children: ['x'] }] })).toEqual([])
   expect(tabularIssues({ type: 'Box', children: [{ type: 'Text', children: ['saved $1.07'] }, { type: 'Button', props: { label: '60m left' } }] })).toHaveLength(2)

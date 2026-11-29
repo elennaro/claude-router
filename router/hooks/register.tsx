@@ -614,6 +614,10 @@ async function sessionCheck($: EngineInterface, s: State, trigger: string) {
   await update($, advice, () => ({ ...a, usd: rebuildUsd(a.model, s.lastContext) }))
 }
 
+// Framed buttons that wrap need air between lines on the desktop, where a frame fills its line (owner case 2026-11-29);
+// a terminal button is one line of text, and a blank line there would read as a break (tests/uikit.ts wrapGapIssues).
+const rowAir = (e: { surface?: string }) => (e.surface === 'desktop' ? { rowGap: 1 } : {})
+
 // Our own compaction (our compact hook skips it): false when the engine skipped it.
 async function compactChat($: EngineInterface, s: State, skipped: string, instructions = 'Keep the goal, the plan, open tasks, decisions made, file paths and the next step.'): Promise<boolean> {
   const r = await $.session.compact({ instructions })
@@ -1905,7 +1909,7 @@ export const register: Register = on => {
     // button group wraps whole onto a second line, never one button alone. Numbers are tabular: the desktop's font is
     // proportional, and a digit of another width would shift the row each minute.
     const row = (
-      <Box key="router-row" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width={e.props.bodyColumns}>
+      <Box key="router-row" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
         <Box key="router-now" flexDirection="row" alignItems="center" columnGap={2} flexShrink={1}>
           {f.v.isOn
             ? shown.arrows
@@ -1945,7 +1949,7 @@ export const register: Register = on => {
     // a switch pressed during a turn waits for its end; Cancel drops it
     const waitRow = s.waiting
       ? (
-          <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width={e.props.bodyColumns}>
+          <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
             <Text color="warning" wrap="wrap">{s.waiting.label}: queued, it runs when Claude's reply finishes.</Text>
             <Button key="router-wait-cancel" plain dimColor label="Cancel" onPress={() => { s.waiting = undefined; $.ui.invalidate('ui.render') }} />
           </Box>
@@ -1953,7 +1957,7 @@ export const register: Register = on => {
       : null
     const offerRow = waitRow ?? (offer
       ? (
-          <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width={e.props.bodyColumns}>
+          <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
             <Text color="warning" wrap="wrap">{offer.action === 'up' ? `The work ahead looks harder: ${pretty(offer.model)} fits it better.` : `The work ahead looks lighter: ${pretty(offer.model)} does it as well.`}{costs(offer.model, offer.usd)}</Text>
             {press(offer.model)}
             <Button key="router-offer-no" plain dimColor label="Not now" onPress={() => decline($, s)} />
@@ -1961,7 +1965,7 @@ export const register: Register = on => {
         )
       : isHint && tip
         ? (
-            <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width={e.props.bodyColumns}>
+            <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
               <Text color="warning" wrap="wrap">{pretty(tip.model)} fits this task better{tip.cls === 'this task' ? '' : ` (${tip.cls})`}.{costs(tip.model, tip.usd)}</Text>
               {press(tip.model)}
               <Button key="router-hide" plain dimColor label="Dismiss" onPress={() => update($, isHidden, () => true)} />
@@ -1971,7 +1975,7 @@ export const register: Register = on => {
     const lapsed = f.v.isOn && !offerRow ? await read($, cold) : null
     const coldRow = lapsed
       ? (
-          <Box key="router-cold" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width={e.props.bodyColumns}>
+          <Box key="router-cold" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
             <Text color="warning" wrap="wrap">{coldWords(lapsed, (await read($, away))?.stop)}</Text>
             <Button key="router-cold-compact" variant="primary" label="Compact first" onPress={() => switchChat($, s, null)} />
             <Button key="router-cold-keep" plain dimColor label="Keep it all" onPress={() => update($, cold, () => null)} />
@@ -1982,7 +1986,7 @@ export const register: Register = on => {
     const kept = f.v.isOn && !offerRow && !coldRow ? await read($, away) : null
     const keptRow = kept
       ? (
-          <Box key="router-away-row" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} width={e.props.bodyColumns}>
+          <Box key="router-away-row" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
             <Text key="router-away" dimColor wrap="wrap">{awayWords(kept, f.hours)}</Text>
             {!kept.back && !kept.compacted && !kept.stop && f.chatAwake && <Button key="router-away-stop" plain dimColor label="Stop for this chat" onPress={() => setChatAwake($, s, false)} />}
           </Box>
@@ -2004,7 +2008,7 @@ export const register: Register = on => {
     const shown: Tab = tab === 'switches' && !f.feats.labels ? 'cache' : tab
     const TABS: Array<[Tab, string]> = [['cache', 'Cache'], ['stats', 'Stats'], ['settings', 'Settings'], ...(f.feats.labels ? [['switches', 'Switches'] as [Tab, string]] : [])]
     const tabRow = (
-      <Box key="router-tabs" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
+      <Box key="router-tabs" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)}>
         {/* every tab framed, the open one filled: a switch of tab never moves the others (owner pick 2026-11-27) */}
         {TABS.map(([t, label]) => <Button key={`router-tab-${t}`} {...(t === shown ? { variant: 'primary' as const } : {})} label={label} onPress={() => update($, panel, () => t)} />)}
         <Box flexGrow={1} />
@@ -2048,7 +2052,7 @@ export const register: Register = on => {
     // one wrapping group, 1 cell apart: the frames already part them, and in the docked panel (~52 cells) a 2-cell gap
     // left "[ Both ]" alone on a line (live terminal, 2026-11-27)
     const choices = <V extends string>(key: string, options: Array<[V, string]>, value: V, set: (v: V) => unknown, dot?: (v: V) => string | undefined) => [
-      <Box key={`${key}-opts`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1}>{options.map(([v, text]) => {
+      <Box key={`${key}-opts`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={1} {...rowAir(e)}>{options.map(([v, text]) => {
         // every option framed, the picked one filled: a pick never moves the row, and each option reads as a button
         // (owner pick 2026-11-27; tests/uikit.ts choiceIssues)
         const look = v === value ? { variant: 'primary' as const } : {}
@@ -2259,11 +2263,11 @@ export const register: Register = on => {
         }
         // two rows, so each button is only the model and its cost and fits the docked panel
         const line = (when: string, compact: boolean) => (
-          <Box key={`router-move-${compact ? 'later' : 'now'}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2}>
+          <Box key={`router-move-${compact ? 'later' : 'now'}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)}>
             <Text dimColor>{when}</Text>{move(-1, compact)}{move(1, compact)}
           </Box>
         )
-        return field('router-move', 'Move', <Box key="router-move-col" flexDirection="column" flexShrink={1}>{line('Now', false)}{line('After compact', true)}</Box>)
+        return field('router-move', 'Move', <Box key="router-move-col" flexDirection="column" flexShrink={1} {...rowAir(e)}>{line('Now', false)}{line('After compact', true)}</Box>)
       })(),
       field('router-effort', 'Effort', choices('router-effort', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']], picked.effort ?? 'auto', v => setChatEffort($, s, v === 'auto' ? null : v), v => (v === 'auto' ? undefined : shade(model, v, 'dark')))),
       f.feats.awake && field('router-chat-awake', 'Keep awake', choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on'))),
