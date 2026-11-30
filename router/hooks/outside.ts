@@ -66,10 +66,11 @@ export async function agyModels($: EngineInterface, force = false): Promise<Reco
 let slotBase: Promise<number> | undefined
 let slotsTaken = 0
 
-export type Call = { role: Role; brief: string; dir?: string; images?: Array<string> }
+// write: a side job that may change files in dir; read-only is our default for second opinions, not a vendor rule
+export type Call = { role: Role; brief: string; dir?: string; images?: Array<string>; write?: boolean }
 export type Answer = { text: string; model: string; effort: string } | { error: string }
 
-// Read-only second opinion from Codex: your standard flags (no session log, plugins off, stdin closed), the newest model of the role's family.
+// Second opinion (read-only) or side job (write: the work folder only) from Codex: your standard flags (no session log, plugins off, stdin closed), the newest model of the role's family.
 export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call: Call, picks: Record<string, Pick>): Promise<Answer> {
   const pick = picks[tier.family]
   if (!pick) return { error: `Codex lists no model in the "${tier.family}" family. Update Codex (router Settings), then try again.` }
@@ -81,7 +82,7 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
   const out = `${v.home}/.claude/router/codex/answer-${n % SLOTS}.md`
   await $.fs.write(out, '')
   const argv = [
-    ...codexBin(v), 'exec', '--ephemeral', '--disable', 'plugins', '-s', 'read-only', '--skip-git-repo-check',
+    ...codexBin(v), 'exec', '--ephemeral', '--disable', 'plugins', '-s', call.write === true ? 'workspace-write' : 'read-only', '--skip-git-repo-check',
     '-m', pick.slug, '-c', `model_reasoning_effort=${effort}`, '-c', 'web_search="live"', // tools.web_search is gone; top-level web_search is cached|live|disabled (Codex 0.17x)
     // the elevated Windows sandbox runs the first command only, then every one fails (seen in Codex 0.13x, 2026-10)
     ...(v.windows ? ['-c', 'windows.sandbox="unelevated"'] : []),
@@ -110,27 +111,13 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   const images = (call.images ?? []).map(i => `\nLook at this image file: ${i}`).join('')
   // -p is a plain flag and the brief a positional argument: one starting with "-" gets a leading newline, so no parser reads it as a flag
   const brief = (call.brief.startsWith('-') ? `\n${call.brief}` : call.brief) + images
-  const r = await $.process.run(['agy', '-p', brief, '--model', model, '--mode', 'plan', '--settings', AGY_READ_ONLY, '--output-format', 'text'], {
+  const mode = call.write === true ? ['--mode', 'accept-edits'] : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
+  const r = await $.process.run(['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text'], {
     stdin: '', timeoutMs: 600_000, ...(call.dir ? { cwd: call.dir } : {}),
   }).catch((err: unknown) => ({ exitCode: 1, stdout: '', stderr: String(err) }))
   const text = r.stdout.trim()
   if (r.exitCode === 0 && text) return { text, model, effort }
   return { error: `Antigravity ${model} gave no answer, exit ${r.exitCode}: ${(r.stderr || r.stdout).slice(-600)}` }
-}
-
-// A Bash command that runs Codex or Antigravity in a way our rules forbid (full access, auto mode, agy -p
-// without the read-only deny list). Says why, or undefined. Only a command whose own word is codex/agy counts,
-// so a grep or echo that names them passes.
-// shortcut: reads the text, not a parsed shell line, so a quoted ";" or "|" can start a false segment; parse if that bites
-export function unsafeOutside(command: string): string | undefined {
-  for (const m of command.matchAll(/(?:^|[;&|(\n])\s*(?:\S*[\\/])?(codex|agy)(?:\.cmd|\.exe|\.js)?\b([^;&|\n]*)/g)) {
-    const [, cli, args = ''] = m
-    if (/--dangerously|danger-full-access|--yolo/.test(args)) return `${cli} with full access is never allowed`
-    if (cli === 'agy' && /--mode[=\s]+(auto|accept-edits)\b/.test(args)) return 'agy in auto or accept-edits mode is never allowed'
-    if (cli === 'agy' && /(^|\s)(-p|--print|--prompt)\b/.test(args) && !(args.includes('write_file(*)') && args.includes('command(*)')))
-      return `agy -p must pass the read-only deny list: --mode plan --settings '${AGY_READ_ONLY}' (plan mode alone still writes files)`
-  }
-  return undefined
 }
 
 // ---- prices: weekly from the official page, written only when sane ----

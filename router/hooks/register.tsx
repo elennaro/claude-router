@@ -8,7 +8,7 @@ import { type SliderProps, sliderSvg } from './slider'
 import { claudeFamily } from './latest'
 import {
   type AgentName, type Call, type Env, type PriceCheck, type Tool, type Versions, ROLES, agyModels, checkPrices, checkVersions, codexModels,
-  env, runAgy, unsafeOutside, runCodex, updateTool, versions,
+  env, runAgy, runCodex, updateTool, versions,
 } from './outside'
 import {
   type Ask, AUTO, BUILTIN, DELEGATE_ID, delegateSection, wantsDelegate, CLASS_LABELS, type Config, type Usage, type SessionWindow, adviseSwitch, agentTier, autoModel, classifierPrompt, firstModel, parseSessionCheck, sessionCheckPrompt, sessionCheckSystem, classifierSystem, classifyByRules, costUsd, explicitAsk, family,
@@ -1356,7 +1356,7 @@ export const register: Register = on => {
       const roles = ROLES.map(r => { const t = s.cfg.outside[name]?.[r]; return t ? `${r}: ${t.why ?? t.family}` : '' }).filter(Boolean).join('; ')
       await $.tool.register({
         name,
-        description: `Ask ${label} for a second opinion or a side job, read-only, on its newest model for the role. Use this instead of running \`${name === 'codex' ? 'codex exec' : 'agy -p'}\` in Bash. Roles: ${roles}. Returns the agent's answer as text.`,
+        description: `Ask ${label} for a second opinion (read-only) or a side job (write: true) on its newest model for the role, with the standard flags. Roles: ${roles}. Returns the agent's answer as text.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1364,6 +1364,7 @@ export const register: Register = on => {
             brief: { type: 'string', description: 'The full, self-contained brief: what to look at, what to answer, the output format' },
             dir: { type: 'string', description: 'Absolute folder the agent works in (default: the session folder)' },
             images: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of images to attach' },
+            write: { type: 'boolean', description: 'true lets the agent change files in dir (a side job: fix, implement). Default false: read-only, for reviews' },
           },
           required: ['role', 'brief'],
         },
@@ -1377,12 +1378,6 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'mcp__router__codex' }, async ($, e) => answer($, s, 'codex', e as unknown as Call).catch((err: unknown) => ({ deny: `router: codex call failed: ${String(err).slice(0, 300)}` })))
   on('tool.call', { tool: 'mcp__router__antigravity' }, async ($, e) => answer($, s, 'antigravity', e as unknown as Call).catch((err: unknown) => ({ deny: `router: antigravity call failed: ${String(err).slice(0, 300)}` })))
-
-  // Codex and agy may run in Bash; only a full-access, auto-mode or writable call is stopped.
-  on('tool.call', { tool: 'Bash' }, async ($, e, next) => shield($, e, next, async go => {
-    const why = s.cfg.mode === 'off' ? undefined : unsafeOutside(e.command)
-    return why ? { deny: `router: ${why}. Or use the mcp__router__codex / mcp__router__antigravity tool, which sets the safe flags.` } : go(e)
-  }))
 
   // Session-check triggers: a compaction, a finished task list, an approved plan (every 20 prompts: prompt.submit).
   // Each runs after its event in the background, so nothing waits on Haiku.

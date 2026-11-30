@@ -2,6 +2,10 @@
 
 Newest first. Update with `/plugin marketplace update claude-router`, then `/plugin update router@claude-router`, then restart Claude Code.
 
+## 0.9.20: outside agents can do side jobs
+
+The Codex and Antigravity tools take `write: true` for work that must change files, such as a fix. Codex then runs with `-s workspace-write` (the work folder only) and Antigravity with `--mode accept-edits`. Reviews stay read-only by default. Read-only was always our own safety choice, not something OpenAI's or Google's terms ask for. Running `codex` or `agy` in Bash is no longer stopped at all.
+
 ## 0.9.19: Codex and Antigravity run in Bash again
 
 Claude may run `codex exec` or `agy -p` in Bash. The router stops only the unsafe forms: full access, agy in auto or accept-edits mode, and an `agy -p` without the read-only deny list (agy's plan mode alone still writes files). A command that only names them, such as a grep, is no longer stopped. The router's Codex and Antigravity tools are unchanged.

@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { claudeFamily, cmpVersion, fitEffort, isSanePrices, newestAgy, newestCodex, parsePrices, versionIn } from '../hooks/latest'
-import { env, runAgy, runCodex, unsafeOutside } from '../hooks/outside'
+import { env, runAgy, runCodex } from '../hooks/outside'
 import { BUILTIN, BUILTIN_PRICE, classifyByRules, explicitAsk, isContinuation, merge } from '../hooks/policy'
 
 // The shape `codex debug models` writes to ~/.codex/models_cache.json (fields trimmed).
@@ -118,6 +118,31 @@ test('Antigravity runs with writes, commands and MCP denied for the session (own
   expect(deny).toEqual(['write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)'])
 })
 
+test('write: true lets Codex and Antigravity change the work folder; anything else stays read-only (owner ask 2026-11-30)', async () => {
+  const runs: Array<Array<string>> = []
+  const files: Record<string, string> = {}
+  const $ = {
+    store: { get: async () => 0, set: async () => undefined },
+    fs: { write: async (p: string, t: string) => { files[p] = t }, read: async (p: string) => files[p] ?? '' },
+    process: { run: async (argv: Array<string>) => { runs.push(argv); files[argv[argv.indexOf('-o') + 1]!] = 'done'; return { exitCode: 0, stdout: 'done', stderr: '' } } },
+  }
+  const v = { home: '/h', windows: false, npmRoot: '' }
+  const sol = { sol: { slug: 'gpt-6.2-sol', version: '6.2', efforts: ['high'] } } as any
+  const argon = { argon: { slug: 'gemini-4-argon', version: '4', efforts: ['high'] } } as any
+  for (const write of [true, 'true', undefined]) {
+    const call = { role: 'deep', brief: 'fix it', dir: '/proj', write } as any
+    await runCodex($ as any, v, { family: 'sol', effort: 'high' } as any, call, sol)
+    await runAgy($ as any, { family: 'argon', effort: 'high' } as any, call, argon)
+  }
+  const [cw, aw, cs, as, cr, ar] = runs.map(a => a.join(' '))
+  expect(cw).toContain('-s workspace-write')
+  expect(aw).toContain('--mode accept-edits')
+  expect(aw).not.toContain('--settings')
+  for (const c of [cs, cr]) expect(c).toContain('-s read-only')
+  for (const a of [as, ar]) expect(a).toContain('--mode plan --settings')
+  for (const a of runs) expect(a.join(' ')).not.toMatch(/danger-full-access|--dangerously|--mode auto/)
+})
+
 test('the newest listed version wins per family; hidden models never', async () => {
   const c = newestCodex(CODEX_CACHE)
   expect(c.sol?.slug).toBe('gpt-6.2-sol')
@@ -164,22 +189,6 @@ test('an exact Claude version means its family', async () => {
   expect(claudeFamily('claude-opus-5-5[1m]')).toBe('opus[1m]')
   expect(claudeFamily('opus')).toBe(undefined) // already a family
   expect(claudeFamily('inherit')).toBe(undefined)
-})
-
-test('Bash may run Codex and agy; only full access, auto mode or a writable agy -p is unsafe', async () => {
-  const safe = `--mode plan --settings '{"permissions":{"deny":["write_file(*)","command(*)","unsandboxed(*)","mcp(*)"]}}'`
-  expect(unsafeOutside('codex exec --ephemeral -s read-only "review this" < /dev/null')).toBe(undefined)
-  expect(unsafeOutside('cd repo && codex exec -m gpt-6.1-sol "x"')).toBe(undefined)
-  expect(unsafeOutside(`agy -p "check the slides" ${safe}`)).toBe(undefined)
-  expect(unsafeOutside('agy models')).toBe(undefined)
-  expect(unsafeOutside('grep -rn "agy -p" docs/ | head')).toBe(undefined) // owner case 2026-11-30: naming it is not running it
-  expect(unsafeOutside('echo codex exec -s danger-full-access')).toBe(undefined)
-  expect(unsafeOutside('codex exec -s danger-full-access "fix it"')).toMatch(/full access/)
-  expect(unsafeOutside('cd x && codex exec --dangerously-bypass-approvals-and-sandbox "x"')).toMatch(/full access/)
-  expect(unsafeOutside('agy -p "check the slides"')).toMatch(/deny list/)
-  expect(unsafeOutside('agy --prompt "x" --mode plan')).toMatch(/deny list/)
-  expect(unsafeOutside(`agy -p "x" --mode auto ${safe}`)).toMatch(/auto/)
-  expect(unsafeOutside('C:/tools/agy.exe -p "x"')).toMatch(/deny list/)
 })
 
 test('a model or effort named in the prompt is an explicit ask; talk about models is not', async () => {

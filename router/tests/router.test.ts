@@ -930,17 +930,15 @@ test('a main-thread step pays the 1-hour cache write, a subagent step the 5-minu
   expect(usd('Explore')).toBe(5) // $5 per M
 })
 
-test('Claude may run Codex in Bash; a writable agy -p is stopped with the safe flags', { timeoutMs: 20_000 }, async (engine, on) => {
+test('Claude calling Codex or Antigravity in Bash runs untouched (owner ask 2026-11-30)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const ran: string[] = []
   wire(on, { sent: [] })
   on('tool.call', (_: unknown, e: { tool: string; command?: string }) => { if (e.tool === 'Bash') ran.push(e.command!); return { result: 'ok' } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
-  const codex = 'codex exec --ephemeral -s read-only "review src/" < /dev/null'
-  expect((await $.tool.call({ tool: 'Bash', command: codex })).deny).toBe(undefined)
-  expect((await $.tool.call({ tool: 'Bash', command: 'grep -rn "agy -p" docs/' })).deny).toBe(undefined)
-  expect((await $.tool.call({ tool: 'Bash', command: 'agy -p "check the slides"' })).deny).toMatch(/--settings .*write_file/)
-  expect(ran).toEqual([codex, 'grep -rn "agy -p" docs/'])
+  const commands = ['codex exec -s workspace-write "fix src/" < /dev/null', 'agy -p "check the slides"', 'grep -rn "agy -p" docs/']
+  for (const command of commands) expect((await $.tool.call({ tool: 'Bash', command })).deny).toBe(undefined)
+  expect(ran).toEqual(commands)
 })
 
 test('a version pinned in an agent file or on the call runs the newest model of its family', { timeoutMs: 20_000 }, async (engine, on) => {
