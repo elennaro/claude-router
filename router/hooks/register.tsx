@@ -1364,7 +1364,9 @@ export const register: Register = on => {
             brief: { type: 'string', description: 'The full, self-contained brief: what to look at, what to answer, the output format' },
             dir: { type: 'string', description: 'Absolute folder the agent works in (default: the session folder)' },
             images: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of images to attach' },
-            write: { type: 'boolean', description: 'true lets the agent change files in dir (a side job: fix, implement). Default false: read-only, for reviews' },
+            write: { type: 'boolean', description: name === 'codex'
+              ? 'true lets Codex change files and run commands inside dir only (a side job: fix, implement, run tests). Default false: read-only, for reviews'
+              : 'true lets Antigravity change files and run commands (a side job). It is NOT limited to dir: it can edit any file the user can. Default false: read-only, for reviews' },
           },
           required: ['role', 'brief'],
         },

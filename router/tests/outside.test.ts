@@ -137,7 +137,9 @@ test('write: true lets Codex and Antigravity change the work folder; anything el
   const [cw, aw, cs, as, cr, ar] = runs.map(a => a.join(' '))
   expect(cw).toContain('-s workspace-write')
   expect(aw).toContain('--mode accept-edits')
-  expect(aw).not.toContain('--settings')
+  // headless agy refuses any command it would ask about, so write mode allows commands (owner test 2026-11-30)
+  const settings = JSON.parse(runs[1]![runs[1]!.indexOf('--settings') + 1]!).permissions
+  expect(settings).toEqual({ allow: ['command(*)'], deny: ['unsandboxed(*)', 'mcp(*)'] })
   for (const c of [cs, cr]) expect(c).toContain('-s read-only')
   for (const a of [as, ar]) expect(a).toContain('--mode plan --settings')
   for (const a of runs) expect(a.join(' ')).not.toMatch(/danger-full-access|--dangerously|--mode auto/)

@@ -101,6 +101,9 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
 // Antigravity puts the effort in the model name (gemini-4-argon-high). Plan mode is only a prompt: in -p it still
 // wrote files (agy 1.5.11, 2026-11-25), so deny rules for this session (--settings, never saved) make it read-only.
 const AGY_READ_ONLY = JSON.stringify({ permissions: { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)'] } })
+// Write mode: headless agy refuses every command it would ask about, so commands are allowed for the session.
+// agy has no folder limit: its file tool wrote outside cwd even with --sandbox (agy 1.5.18, 2026-11-30); the owner accepted that.
+const AGY_WRITE = JSON.stringify({ permissions: { allow: ['command(*)'], deny: ['unsandboxed(*)', 'mcp(*)'] } })
 export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, picks: Record<string, Pick>): Promise<Answer> {
   // a family your plan lacks (Neon is paid-only) or Google retired falls back to Hydrogen, which every plan has
   const pick = picks[tier.family] ?? picks.hydrogen
@@ -111,7 +114,7 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   const images = (call.images ?? []).map(i => `\nLook at this image file: ${i}`).join('')
   // -p is a plain flag and the brief a positional argument: one starting with "-" gets a leading newline, so no parser reads it as a flag
   const brief = (call.brief.startsWith('-') ? `\n${call.brief}` : call.brief) + images
-  const mode = call.write === true ? ['--mode', 'accept-edits'] : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
+  const mode = call.write === true ? ['--mode', 'accept-edits', '--settings', AGY_WRITE] : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
   const r = await $.process.run(['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text'], {
     stdin: '', timeoutMs: 600_000, ...(call.dir ? { cwd: call.dir } : {}),
   }).catch((err: unknown) => ({ exitCode: 1, stdout: '', stderr: String(err) }))

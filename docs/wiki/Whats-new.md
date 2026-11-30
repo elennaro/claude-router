@@ -2,6 +2,10 @@
 
 Newest first. Update with `/plugin marketplace update claude-router`, then `/plugin update router@claude-router`, then restart Claude Code.
 
+## 0.9.21: Antigravity side jobs can run tests
+
+In write mode Antigravity may now run commands; headless agy refused every one before. Tested on real CLIs: Codex stays inside its work folder, while Antigravity's file tool can write anywhere you can, even with `--sandbox`. Brief it with the files to touch.
+
 ## 0.9.20: outside agents can do side jobs
 
 The Codex and Antigravity tools take `write: true` for work that must change files, such as a fix. Codex then runs with `-s workspace-write` (the work folder only) and Antigravity with `--mode accept-edits`. Reviews stay read-only by default. Read-only was always our own safety choice, not something OpenAI's or Google's terms ask for. Running `codex` or `agy` in Bash is no longer stopped at all.
