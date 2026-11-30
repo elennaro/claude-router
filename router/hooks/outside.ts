@@ -118,10 +118,18 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   return { error: `Antigravity ${model} gave no answer, exit ${r.exitCode}: ${(r.stderr || r.stdout).slice(-600)}` }
 }
 
-// A Bash command that calls an outside agent itself; the router points Claude to its tool instead.
-export function outsideCall(command: string): AgentName | undefined {
-  if (/(^|[\s;&|(])codex(\.cmd|\.js)?["']?\s+(exec|e)\b/.test(command)) return 'codex'
-  if (/(^|[\s;&|(])agy(\.exe)?["']?([^\S\n][^|;&\n]*)?\s(-p|--print|--prompt)\b/.test(command)) return 'antigravity'
+// A Bash command that runs Codex or Antigravity in a way our rules forbid (full access, auto mode, agy -p
+// without the read-only deny list). Says why, or undefined. Only a command whose own word is codex/agy counts,
+// so a grep or echo that names them passes.
+// shortcut: reads the text, not a parsed shell line, so a quoted ";" or "|" can start a false segment; parse if that bites
+export function unsafeOutside(command: string): string | undefined {
+  for (const m of command.matchAll(/(?:^|[;&|(\n])\s*(?:\S*[\\/])?(codex|agy)(?:\.cmd|\.exe|\.js)?\b([^;&|\n]*)/g)) {
+    const [, cli, args = ''] = m
+    if (/--dangerously|danger-full-access|--yolo/.test(args)) return `${cli} with full access is never allowed`
+    if (cli === 'agy' && /--mode[=\s]+(auto|accept-edits)\b/.test(args)) return 'agy in auto or accept-edits mode is never allowed'
+    if (cli === 'agy' && /(^|\s)(-p|--print|--prompt)\b/.test(args) && !(args.includes('write_file(*)') && args.includes('command(*)')))
+      return `agy -p must pass the read-only deny list: --mode plan --settings '${AGY_READ_ONLY}' (plan mode alone still writes files)`
+  }
   return undefined
 }
 

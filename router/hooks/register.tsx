@@ -8,7 +8,7 @@ import { type SliderProps, sliderSvg } from './slider'
 import { claudeFamily } from './latest'
 import {
   type AgentName, type Call, type Env, type PriceCheck, type Tool, type Versions, ROLES, agyModels, checkPrices, checkVersions, codexModels,
-  env, outsideCall, runAgy, runCodex, updateTool, versions,
+  env, runAgy, unsafeOutside, runCodex, updateTool, versions,
 } from './outside'
 import {
   type Ask, AUTO, BUILTIN, DELEGATE_ID, delegateSection, wantsDelegate, CLASS_LABELS, type Config, type Usage, type SessionWindow, adviseSwitch, agentTier, autoModel, classifierPrompt, firstModel, parseSessionCheck, sessionCheckPrompt, sessionCheckSystem, classifierSystem, classifyByRules, costUsd, explicitAsk, family,
@@ -1378,11 +1378,10 @@ export const register: Register = on => {
   on('tool.call', { tool: 'mcp__router__codex' }, async ($, e) => answer($, s, 'codex', e as unknown as Call).catch((err: unknown) => ({ deny: `router: codex call failed: ${String(err).slice(0, 300)}` })))
   on('tool.call', { tool: 'mcp__router__antigravity' }, async ($, e) => answer($, s, 'antigravity', e as unknown as Call).catch((err: unknown) => ({ deny: `router: antigravity call failed: ${String(err).slice(0, 300)}` })))
 
-  // Claude calling an outside agent in Bash gets pointed to the tool, which picks the model and the flags.
+  // Codex and agy may run in Bash; only a full-access, auto-mode or writable call is stopped.
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => shield($, e, next, async go => {
-    const agent = s.cfg.mode === 'off' ? undefined : outsideCall(e.command)
-    if (!agent) return go(e)
-    return { deny: `router: call ${agent === 'codex' ? 'Codex' : 'Antigravity'} through the mcp__router__${agent} tool (role + brief), not in Bash. The tool runs the newest model for the role with the standard flags. Load it with ToolSearch if it is not listed.` }
+    const why = s.cfg.mode === 'off' ? undefined : unsafeOutside(e.command)
+    return why ? { deny: `router: ${why}. Or use the mcp__router__codex / mcp__router__antigravity tool, which sets the safe flags.` } : go(e)
   }))
 
   // Session-check triggers: a compaction, a finished task list, an approved plan (every 20 prompts: prompt.submit).

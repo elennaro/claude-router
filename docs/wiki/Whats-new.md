@@ -2,6 +2,10 @@
 
 Newest first. Update with `/plugin marketplace update claude-router`, then `/plugin update router@claude-router`, then restart Claude Code.
 
+## 0.9.19: Codex and Antigravity run in Bash again
+
+Claude may run `codex exec` or `agy -p` in Bash. The router stops only the unsafe forms: full access, agy in auto or accept-edits mode, and an `agy -p` without the read-only deny list (agy's plan mode alone still writes files). A command that only names them, such as a grep, is no longer stopped. The router's Codex and Antigravity tools are unchanged.
+
 ## 0.9.18: Settings rows breathe
 
 In the desktop app, buttons that wrap onto a second line (Settings choices, **Move**, the panel tabs, the band's offers) now have a line of air between rows instead of touching. A UI check now fails any wrapping row of framed buttons without it.

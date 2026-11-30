@@ -16,7 +16,7 @@ Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
 ## Outside agents
 9. The plugin adds tools for Codex and Antigravity. Claude passes a role, a brief, a folder and optional images. The plugin builds the command with the newest model for that role, the role's effort and your standard flags.
-   - A `codex exec` or `agy -p` that Claude runs in Bash is stopped and pointed to the tool.
+   - Claude may also run `codex` or `agy` in Bash (owner, 2026-11-30: the old block sent every call to the tool and hit commands that only named them). Only unsafe forms are stopped: full access, `agy --mode auto` or `accept-edits`, and an `agy -p` without the read-only deny list.
    - Skills and memories that hard-code a model are updated to use the tool.
 10. Codex roles, as families:
 

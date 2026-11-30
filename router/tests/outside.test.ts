@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { claudeFamily, cmpVersion, fitEffort, isSanePrices, newestAgy, newestCodex, parsePrices, versionIn } from '../hooks/latest'
-import { env, outsideCall, runAgy, runCodex } from '../hooks/outside'
+import { env, runAgy, runCodex, unsafeOutside } from '../hooks/outside'
 import { BUILTIN, BUILTIN_PRICE, classifyByRules, explicitAsk, isContinuation, merge } from '../hooks/policy'
 
 // The shape `codex debug models` writes to ~/.codex/models_cache.json (fields trimmed).
@@ -166,14 +166,20 @@ test('an exact Claude version means its family', async () => {
   expect(claudeFamily('inherit')).toBe(undefined)
 })
 
-test('Bash calls to an outside agent are spotted, other Codex commands are not', async () => {
-  expect(outsideCall('codex exec --ephemeral -s read-only "review this" < /dev/null')).toBe('codex')
-  expect(outsideCall('cd repo && codex exec -m gpt-6.1-sol "x"')).toBe('codex')
-  expect(outsideCall('agy -p "check the slides" --model gemini-4-argon-high')).toBe('antigravity')
-  expect(outsideCall('codex --version')).toBe(undefined)
-  expect(outsideCall('codex debug models')).toBe(undefined)
-  expect(outsideCall('agy models')).toBe(undefined)
-  expect(outsideCall('grep -r "codex exec" docs/')).toBe(undefined)
+test('Bash may run Codex and agy; only full access, auto mode or a writable agy -p is unsafe', async () => {
+  const safe = `--mode plan --settings '{"permissions":{"deny":["write_file(*)","command(*)","unsandboxed(*)","mcp(*)"]}}'`
+  expect(unsafeOutside('codex exec --ephemeral -s read-only "review this" < /dev/null')).toBe(undefined)
+  expect(unsafeOutside('cd repo && codex exec -m gpt-6.1-sol "x"')).toBe(undefined)
+  expect(unsafeOutside(`agy -p "check the slides" ${safe}`)).toBe(undefined)
+  expect(unsafeOutside('agy models')).toBe(undefined)
+  expect(unsafeOutside('grep -rn "agy -p" docs/ | head')).toBe(undefined) // owner case 2026-11-30: naming it is not running it
+  expect(unsafeOutside('echo codex exec -s danger-full-access')).toBe(undefined)
+  expect(unsafeOutside('codex exec -s danger-full-access "fix it"')).toMatch(/full access/)
+  expect(unsafeOutside('cd x && codex exec --dangerously-bypass-approvals-and-sandbox "x"')).toMatch(/full access/)
+  expect(unsafeOutside('agy -p "check the slides"')).toMatch(/deny list/)
+  expect(unsafeOutside('agy --prompt "x" --mode plan')).toMatch(/deny list/)
+  expect(unsafeOutside(`agy -p "x" --mode auto ${safe}`)).toMatch(/auto/)
+  expect(unsafeOutside('C:/tools/agy.exe -p "x"')).toMatch(/deny list/)
 })
 
 test('a model or effort named in the prompt is an explicit ask; talk about models is not', async () => {
