@@ -126,7 +126,7 @@ declare module 'claude-code' {
       plan: Plan | null // the plan's usage windows as Claude Code reports them, and the dollars per weekly point learned here
       units: 'usd' | 'plan' // how savings and costs read (Settings, kept across sessions)
       switches: Array<Switch> // this chat's last switches, newest last, with their labels (Settings > Training on)
-      chatAwake: boolean // keep-awake for this chat (Settings, This chat; the away report's button): off stops nudges here only
+      chatAwake: boolean | null // keep-awake for this chat (Settings, This chat; the band): its own on or off wins over Everywhere; null follows Everywhere
     }
   }
 }

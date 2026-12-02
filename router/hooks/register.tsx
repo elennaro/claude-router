@@ -18,7 +18,7 @@ import {
   cheapestPoint, compactPoints, compactTone, compactStepUsd,
   SIZED, briefPaths, bucket, sizeOf, cacheSheet, PASTE_MIN, estTokens, keepsRaw, pasteModel, pasteSystem, pastePrompt, offloaded,
 } from './policy'
-import { type Cell, NAMES, TOOL_NAMES, about, addWhy, awayWords, bandFit, cacheClock, minutesLeft, coldWords, whyWords, barsSvg, boardHtml, cardLayout, hitPct, switchCost, svgSize, isExtra, modelColor, money, shade, net, netPct, netWords, planFmt, planRate, savedUsd, statsSvg, toneColor, withMode } from './view'
+import { type BandPart, type Cell, NAMES, TOOL_NAMES, about, addWhy, awayWords, bandFit, cacheClock, minutesLeft, coldWords, whyWords, barsSvg, boardHtml, cardLayout, hitPct, switchCost, svgSize, isExtra, modelColor, money, shade, net, netPct, netWords, planFmt, planRate, savedUsd, statsSvg, toneColor, withMode } from './view'
 
 const PANE = 'router'
 const hint = atom({ plugin: 'router', key: 'hint' } as const, null)
@@ -45,7 +45,7 @@ const cold = atom({ plugin: 'router', key: 'cold' } as const, null as Cold | nul
 const away = atom({ plugin: 'router', key: 'away' } as const, null as Away | null)
 const awakeHours = atom({ plugin: 'router', key: 'awakeHours' } as const, AWAKE_DEFAULT_HOURS)
 const compactAt = atom({ plugin: 'router', key: 'compactAt' } as const, null as number | null)
-const chatAwake = atom({ plugin: 'router', key: 'chatAwake' } as const, true)
+const chatAwake = atom({ plugin: 'router', key: 'chatAwake' } as const, null as boolean | null) // this chat's own keep-awake; null: as Everywhere
 const plan = atom({ plugin: 'router', key: 'plan' } as const, null as Plan | null)
 const units = atom({ plugin: 'router', key: 'units' } as const, 'usd' as 'usd' | 'plan')
 const switches = atom({ plugin: 'router', key: 'switches' } as const, [] as Array<Switch>)
@@ -637,15 +637,17 @@ function arm($: EngineInterface, s: State, model: string, delay = AWAKE_PING_MS)
   // a timer that outlives its session must not throw
   s.coldTimer = $.clock.after(delay, () => { void tick($, s, model).catch(() => undefined) })
 }
-// Keep-awake's two switches (everywhere, this chat), in this copy's atoms and in the store: a copy of this module still
-// running after a reload (an update) keeps its own atoms, and the store is what every copy shares. Any off wins, so
-// neither a stale copy nor a save still under way lets a nudge through (owner case 2026-11-28).
+// Keep-awake's two switches: this chat's own choice wins over Everywhere, which only sets the default (owner case
+// 2026-12-03, as routing's This chat > This project > Everywhere). Read from this copy's atoms and from the store: a copy
+// of this module still running after a reload (an update) keeps its own atoms, and the store is what every copy shares.
+// Either saying off wins, so neither a stale copy nor a save still under way lets a nudge through (owner case 2026-11-28).
 async function awakeOn($: EngineInterface, s: State): Promise<boolean> {
-  if (!(await read($, features)).awake || !(await read($, chatAwake))) return false
+  if (!((await read($, chatAwake)) ?? (await read($, features)).awake)) return false
   const saved = (await $.store.get('features').catch(() => undefined)) as Partial<Features> | undefined
   const prefs = (await $.store.get(`chat:${s.session}`).catch(() => undefined)) as ChatPrefs | undefined
-  return saved?.awake !== false && prefs?.awake !== false
+  return (prefs?.awake ?? saved?.awake ?? true) !== false
 }
+const IDLE_AWAKE_MS = 5 * 60_000 // the band's keep-awake switch moves ahead of the effort arrows after this long idle
 async function tick($: EngineInterface, s: State, model: string) {
   // a turn still open (a question or a permission waiting on you): a nudge would only queue behind it; its next step re-arms
   if (s.switching || s.cfg.mode === 'off' || s.headless || s.openTurn) return
@@ -816,7 +818,7 @@ async function clearChat($: EngineInterface, s: State) {
   s.pinging = false
   s.gapStart = 0
   s.awakeStop = ''
-  await update($, chatAwake, () => true)
+  await update($, chatAwake, () => null)
   s.seg = { ctx: 0, steps: 0 }
   await update($, compactAt, () => null)
   await update($, cold, () => null)
@@ -978,18 +980,18 @@ async function showWidget($: EngineInterface, isShown: boolean) {
   else await $.ui.close({ id: PANE }).catch(() => undefined)
 }
 
-// How long keep-awake keeps an idle chat warm, for this session and every later one.
-// Keep awake for this chat only: off stops its nudges (the global switch and the other chats stay as they are).
 async function setUnits($: EngineInterface, u: 'usd' | 'plan') {
   await update($, units, () => u)
   await $.store.set('units', u)
 }
 
-async function setChatAwake($: EngineInterface, s: State, isOn: boolean) {
+// Keep awake for this chat only, on or off whatever Everywhere says (the other chats stay as they are); null: as Everywhere.
+async function setChatAwake($: EngineInterface, s: State, isOn: boolean | null) {
   await update($, chatAwake, () => isOn)
   await keepChat($, s, { awake: isOn })
 }
 
+// How long keep-awake keeps an idle chat warm, for this session and every later one.
 async function setAwakeHours($: EngineInterface, h: number) {
   await update($, awakeHours, () => h)
   await $.store.set('awakeHours', h)
@@ -1065,6 +1067,22 @@ async function rateSwitch($: EngineInterface, s: State, id: string, label: 'good
   if (w.kind === 'effort' && w.fromEffort && !c.effort) await setChatEffort($, s, w.fromEffort)
 }
 
+// Settings' Everywhere switches (features, units, keep-awake hours) live in the plugin store every session shares, while
+// each session draws from its own atoms: read at start and again with followScope, so a switch flipped in one session
+// reaches the others (owner case 2026-12-03: keep awake turned on in one chat stayed off in the rest). Only a change redraws.
+async function followEverywhere($: EngineInterface) {
+  const kept = ((await $.store.get('features').catch(() => undefined)) ?? {}) as Partial<Features>
+  // only today's switches: an older version's key (0.8.1's "idle") is dropped
+  const f: Features = { autoSwitch: kept.autoSwitch ?? true, sizing: kept.sizing ?? true, pastes: kept.pastes ?? true, awake: kept.awake ?? true, labels: kept.labels ?? false }
+  const was = await read($, features)
+  if ((Object.keys(f) as Array<keyof Features>).some(k => f[k] !== was[k])) await update($, features, () => f)
+  const u = (await $.store.get('units').catch(() => undefined)) === 'plan' ? 'plan' : 'usd'
+  if (u !== (await read($, units))) await update($, units, () => u)
+  const stored = Number(await $.store.get('awakeHours').catch(() => undefined))
+  const h = AWAKE_HOURS.includes(stored) ? stored : AWAKE_DEFAULT_HOURS
+  if (h !== (await read($, awakeHours))) await update($, awakeHours, () => h)
+}
+
 // Turns routing on or off in the global or the project routing.json, keeping the rest of the file as written.
 // Another session's Settings may have switched routing on or off in a routing.json: follow it here too.
 // Read at most every 10 s (each prompt and band draw asks); only a changed mode reloads the rules.
@@ -1072,6 +1090,7 @@ async function followScope($: EngineInterface, s: State) {
   const now = await $.clock.now()
   if (now - s.scopeAt < 10_000 || !s.home) return
   s.scopeAt = now
+  await followEverywhere($)
   const modeOf = async (path: string) => {
     try { return (await $.fs.exists(path)) ? (JSON.parse(String(await $.fs.read(path))) as { mode?: unknown }).mode ?? null : null } catch { return undefined } // a half-written file: look again later
   }
@@ -1155,7 +1174,7 @@ async function facts($: EngineInterface, s: State) {
   const fmt = await fmtOf($)
   const planNow = await read($, plan)
   const unitsNow = await read($, units)
-  return { v, turns, chat, proj, m, main, where, now, since, chatMode, cost, spend, hit, sheet, feats, chatAwake: chatAwakeOn, hours, at, fmt, plan: planNow, units: unitsNow }
+  return { v, turns, chat, proj, m, main, where, now, since, chatMode, cost, spend, hit, sheet, feats, chatAwake: chatAwakeOn ?? feats.awake, chatOwn: chatAwakeOn, hours, at, fmt, plan: planNow, units: unitsNow }
 }
 
 function cells(s: State, f: Awaited<ReturnType<typeof facts>>): Array<Cell> {
@@ -1183,11 +1202,11 @@ function planCell(p: Plan): Cell {
 // Keep awake's cell: what it saved this chat, when the next nudge goes and what the nudges cost.
 function awakeCell(s: State, f: Awaited<ReturnType<typeof facts>>): Cell {
   const a = f.chat.by?.awake
-  const on = f.feats.awake && f.chatAwake
+  const on = f.chatAwake
   const next = on && !s.awakeStop && s.lastContext >= AWAKE_MIN && !s.openTurn ? minutesLeft(s.prev.at, f.at, AWAKE_PING_MS / 60_000) : undefined
   const sub = [
     s.awakeStop === 'done' ? 'stopped: work done' : s.awakeStop === 'unlikely' ? 'stopped: unlikely back' // short: the cell cuts at about 29 characters
-      : next ? `nudge in ${next} min` : on && s.lastContext < AWAKE_MIN ? 'starts at 20K tokens' : on ? '' : f.feats.awake ? 'off for this chat' : 'off in Settings',
+      : next ? `nudge in ${next} min` : on && s.lastContext < AWAKE_MIN ? 'starts at 20K tokens' : on ? '' : f.chatOwn === false ? 'off for this chat' : 'off everywhere',
     a && a.extra >= 0.005 ? `cost ${money(a.extra)}` : '', // short: the 4-column card cuts this note at about 29 characters
   ].filter(Boolean).join(' · ')
   return { label: 'Keep awake', value: a && a.saved >= 0.005 ? `saved ${money(a.saved)}` : on ? 'On' : 'Off', sub: sub || 'no nudges yet' }
@@ -1237,7 +1256,7 @@ async function setChat($: EngineInterface, s: State, mode: ChatMode) {
 // This chat's own settings (routing mode, keep awake, compact point, effort pick) go to the plugin store per session:
 // $.state survives a hot reload but not a restart, and a resumed chat should come back as it was left.
 // last: the main chat's last step, so a restart or a plugin reload picks keep awake up where it was (owner case 2026-11-29)
-type ChatPrefs = { mode?: ChatMode | null; awake?: boolean; compactAt?: number | null; effort?: string | null; growth?: number; last?: { at: number; since: number; ctx: number; model: string } }
+type ChatPrefs = { mode?: ChatMode | null; awake?: boolean | null; compactAt?: number | null; effort?: string | null; growth?: number; last?: { at: number; since: number; ctx: number; model: string } }
 const CHATS_KEPT = 50 // sessions; older ones are dropped
 async function keepChat($: EngineInterface, s: State, patch: ChatPrefs) {
   if (!s.session || s.session === 'session') return
@@ -1252,7 +1271,7 @@ async function keepChat($: EngineInterface, s: State, patch: ChatPrefs) {
 }
 async function restoreChat($: EngineInterface, s: State) {
   const p = ((await $.store.get(`chat:${s.session}`).catch(() => undefined)) ?? {}) as ChatPrefs
-  if (typeof p.awake === 'boolean') await update($, chatAwake, () => p.awake ?? true)
+  if (typeof p.awake === 'boolean') await update($, chatAwake, () => p.awake ?? null)
   if (typeof p.compactAt === 'number') await update($, compactAt, () => p.compactAt ?? null)
   if (typeof p.growth === 'number') s.keptGrowth = p.growth
   if (typeof p.effort === 'string') await update($, chat, (c): ChatModel => ({ ...c, effort: p.effort ?? null }))
@@ -1339,14 +1358,8 @@ export const register: Register = on => {
     const said = ((await $.session.messages().catch(() => [])) as Array<SessionMessage> | undefined) ?? []
     s.answered = said.filter(m => m.role === 'user' && m.text.trim() && !m.toolResults?.length && m.text !== AWAKE_TEXT).length
     await seedMix($).catch(() => undefined)
-    const kept = ((await $.store.get('features').catch(() => undefined)) ?? {}) as Partial<Features>
-    // only today's switches: an older version's key (0.8.1's "idle") is dropped
-    await update($, features, (): Features => ({ autoSwitch: kept.autoSwitch ?? true, sizing: kept.sizing ?? true, pastes: kept.pastes ?? true, awake: kept.awake ?? true, labels: kept.labels ?? false }))
-    const keptUnits = await $.store.get('units').catch(() => undefined)
-    await update($, units, () => (keptUnits === 'plan' ? 'plan' : 'usd'))
+    await followEverywhere($)
     void refreshPlan($, s).catch(() => undefined)
-    const hours = Number(await $.store.get('awakeHours').catch(() => undefined))
-    await update($, awakeHours, () => (AWAKE_HOURS.includes(hours) ? hours : AWAKE_DEFAULT_HOURS))
     await $.command.register({
       name: 'route',
       description: 'Router mode: on | off | status | board | widget | effort on|off|retest | models on|off|refresh | update claude|codex|antigravity | reload',
@@ -1792,6 +1805,7 @@ export const register: Register = on => {
         // a nudge that found the cache gone (a 5-minute cache, as API keys get): nudges can't keep it, so they stop
         if (u.cache_creation_input_tokens > s.lastContext / 2) {
           await setFeature($, 'awake', false)
+          await setChatAwake($, s, null) // this chat's own "on" would keep nudging a cache that cannot be kept
           $.ui.toast('Keep-awake found the cache already gone (here it lasts under 50 minutes), so it is now off. You can turn it on again in Settings.')
         }
         await update($, away, (a): Away => ({ pings: (a?.pings ?? 0) + 1, usd: (a?.usd ?? 0) + usd, rebuild: rebuildUsd(u.model, s.lastContext), compacted: false }))
@@ -1874,12 +1888,16 @@ export const register: Register = on => {
     const undoLabel = f.v.isOn && picked.by === 'auto' && picked.model ? `Picked ${pretty(picked.model)} for this chat · Undo` : ''
     const net = netWords(f.chat, f.fmt)
     const K = kt(s.lastContext)
-    // keep awake for this chat in one press (owner ask 2026-11-27), only where nudges could run
-    const awakeLabel = f.v.isOn && f.feats.awake && s.lastContext >= AWAKE_MIN ? (f.chatAwake ? 'Stop nudges' : 'Keep awake') : ''
+    // keep awake for this chat in one press (owner ask 2026-11-27), only where nudges could run, whatever Everywhere says
+    const awakeLabel = f.v.isOn && s.lastContext >= AWAKE_MIN ? (f.chatAwake ? 'Stop nudges' : 'Keep awake') : ''
+    // idle a few minutes (no turn open): nudges are what matters now, so their switch outranks the effort arrows (owner ask 2026-12-03)
+    const idle = !s.openTurn && s.prev.at > 0 && f.at - s.prev.at >= IDLE_AWAKE_MS
     // the whole router on or off for this chat in one press (owner ask 2026-11-28): Settings > This chat > Routing, kept per chat
     const power = f.v.isOn ? 'Stop router' : 'Start router'
     // the effort the next request runs at, with the arrows applied; '' when the router does not set it (off, your own effort)
     const shownEffort = f.v.isOn && s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ''
+    const arrowsPart: BandPart = { key: 'arrows', forms: shownEffort ? ['‹‹‹‹'] : [], button: true }
+    const awakePart: BandPart = { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true }
     const lead = f.v.isOn ? `● ${f.now}` : `● Router off ${f.where}`
     const shown = bandFit(e.props.bodyColumns, e.surface === 'desktop', [
       { key: 'lead', forms: [lead], required: true },
@@ -1890,8 +1908,7 @@ export const register: Register = on => {
       { key: 'settings', forms: ['Settings'], button: true, required: true },
       // the effort arrows: two 1-cell buttons 2 cells off the effort, in place of the lead's ' (auto)'; on the desktop that
       // nets about one 4-character button (its padding is the most of it)
-      { key: 'arrows', forms: shownEffort ? ['‹‹‹‹'] : [], button: true },
-      { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true },
+      ...(idle ? [awakePart, arrowsPart] : [arrowsPart, awakePart]),
       // owner 2026-11-29: Stop router gives way first (it is also Settings > This chat > Routing), so Stop nudges stays
       { key: 'power', forms: [power], button: true },
       { key: 'board', forms: ['Board'], button: true },
@@ -2128,9 +2145,7 @@ export const register: Register = on => {
             ]
           : [note('Costs show once something is cached.')]),
         heading('router-awake-h', 'Keep awake, this chat'),
-        f.feats.awake
-          ? field('router-chat-awake', 'Nudges', [...choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on')), note(awakeCell(s, f).sub)])
-          : field('router-chat-awake', 'Nudges', [note('Keep awake is off everywhere (Settings).')]),
+        field('router-chat-awake', 'Nudges', [...choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on')), note(awakeCell(s, f).sub)]),
         kept && <Text key="router-away-tab" dimColor wrap="wrap">{awayWords(kept, f.hours)}</Text>,
       ])
     }
@@ -2199,7 +2214,7 @@ export const register: Register = on => {
     // the switch, and what it does on its own line under it: one shape for every feature, however wide the panel
     const feat = (k: keyof Features, label: string, text: string) => field(`router-f-${k}`, label, (
       <Box key={`router-f-${k}-col`} flexDirection="column" flexShrink={1}>
-        <Box flexDirection="row" columnGap={2}>{choices(`router-f-${k}`, ONOFF, f.feats[k] ? 'on' : 'off', v => setFeature($, k, v === 'on'))}</Box>
+        <Box flexDirection="row" columnGap={2}>{choices(`router-f-${k}`, ONOFF, f.feats[k] ? 'on' : 'off', v => setFeature($, k, v === 'on').then(() => (k === 'awake' ? setChatAwake($, s, null) : undefined)))}</Box>
         {note(text)}
       </Box>
     ))
@@ -2266,7 +2281,7 @@ export const register: Register = on => {
         return field('router-move', 'Move', <Box key="router-move-col" flexDirection="column" flexShrink={1} {...rowAir(e)}>{line('Now', false)}{line('After compact', true)}</Box>)
       })(),
       field('router-effort', 'Effort', choices('router-effort', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']], picked.effort ?? 'auto', v => setChatEffort($, s, v === 'auto' ? null : v), v => (v === 'auto' ? undefined : shade(model, v, 'dark')))),
-      f.feats.awake && field('router-chat-awake', 'Keep awake', choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on'))),
+      field('router-chat-awake', 'Keep awake', [...choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on')), note('Wins over Everywhere.')]),
       field('router-compact', 'Compact at', (
         <Box key="router-compact-col" flexDirection="column" flexShrink={1} {...(e.surface === 'desktop' ? { gap: 1 } : {})}>
           <Box flexDirection="row" columnGap={2} alignItems="center">
@@ -2297,7 +2312,7 @@ export const register: Register = on => {
       feat('sizing', 'Helpers', 'reader and researcher on Haiku or Sonnet by job size'),
       feat('pastes', 'Big pastes', 'over 10K tokens: a cheaper model reads it first'),
       feat('awake', 'Keep awake', 'nudges keep an idle chat warm, then it compacts'),
-      f.feats.awake && field('router-awake-hours', 'Keep it for', choices('router-awake-hours', AWAKE_HOURS.map(h => [String(h), `${h}h`] as [string, string]), String(f.hours), v => setAwakeHours($, Number(v)))),
+      field('router-awake-hours', 'Keep it for', choices('router-awake-hours', AWAKE_HOURS.map(h => [String(h), `${h}h`] as [string, string]), String(f.hours), v => setAwakeHours($, Number(v)))),
       feat('labels', 'Training', 'log switches to rate (no prompt text)'),
       heading('router-h-tools', 'Tools'),
       field('router-clis', 'Versions', <Box key="router-clis-col" flexDirection="column" flexShrink={1}>{cli('claude')}{cli('codex')}{cli('antigravity')}</Box>),

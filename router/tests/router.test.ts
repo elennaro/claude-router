@@ -1133,6 +1133,30 @@ test('routing turned on for the project in another session reaches this one: the
   await fourth.unmount()
 })
 
+test("an Everywhere switch flipped in another session reaches this one: keep awake, units, hours (owner case 2026-12-03)", { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const store = new Map<string, unknown>([['features', { awake: false }]])
+  wire(on, { sent: [], files: { '/home/.claude/routing.json': ROUTING }, store, ownClock: true })
+  const clock = mock.clock(on, { now: 1_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await band.press({ key: 'router-settings' })
+  expect((await band.find({ key: 'router-f-awake-off' }))?.props.variant).toBe('primary')
+  await band.unmount()
+  // another session's Settings saved these
+  store.set('features', { awake: true })
+  store.set('units', 'plan')
+  store.set('awakeHours', 4)
+  await clock.advance(11_000)
+  const again = await mountBoth($, { ...BAND, surface: 'desktop' }) // a redraw notices the change and draws again
+  await clock.advance(1_000)
+  await again.press({ key: 'router-settings' })
+  expect((await again.find({ key: 'router-f-awake-on' }))?.props.variant).toBe('primary')
+  expect((await again.find({ key: 'router-units-plan' }))?.props.variant).toBe('primary')
+  expect((await again.find({ key: 'router-awake-hours-4' }))?.props.variant).toBe('primary')
+  await again.unmount()
+})
+
 test('one prompt never proposes a cheaper model for the chat; a stronger one is still suggested', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const routing = JSON.stringify({
@@ -2038,8 +2062,8 @@ test('keep-awake turned off in another copy of the plugin stops the nudges here 
   // a nudge the old copy already sent is dropped before it reaches the model
   await $.prompt.submit({ text: AWAKE_TEXT, origin: { kind: 'plugin' }, wait: false })
   expect(nudges.length).toBe(0)
-  // switched off everywhere in Settings (saved), same: no nudge goes through
-  store.set('chat:sess-1', { awake: true })
+  // switched off everywhere in Settings (saved), with nothing chosen for this chat: no nudge goes through
+  store.set('chat:sess-1', {})
   store.set('features', { autoSwitch: true, sizing: true, pastes: true, awake: false, labels: false })
   await $.prompt.submit({ text: AWAKE_TEXT, origin: { kind: 'plugin' }, wait: false })
   expect(nudges.length).toBe(0)
@@ -2094,7 +2118,59 @@ test('the band turns keep-awake off and on for this chat in one press (owner ask
   await band.unmount()
 })
 
-test('the band shows no keep-awake switch for a small chat or with keep awake off in Settings', { timeoutMs: 20_000 }, async (engine, on) => {
+test("keep awake off Everywhere: the band offers it for this chat, and this chat's own on wins; an Everywhere switch made here clears it (owner case 2026-12-03)", { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const nudges: Array<{ text: string }> = []
+  const store = new Map<string, unknown>([['gaps', []], ['features', { awake: false }]])
+  wire(on, { sent: [], nudges, store, files: {}, read: 200_000, write: 0, ownClock: true })
+  on('ui.toast', () => ({ value: undefined }))
+  const clock = mock.clock(on, { now: 1_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await step($, 'medium')
+  const band = await mountBoth($, { ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 140 } })
+  expect((await band.find({ key: 'router-awake' }))?.props.label).toBe('Keep awake')
+  await clock.advance(3_000_000)
+  expect(nudges.length).toBe(0) // off everywhere, nothing chosen here: no nudge
+  await band.press({ key: 'router-awake' })
+  expect((await band.find({ key: 'router-awake' }))?.props.label).toBe('Stop nudges')
+  expect((store.get('chat:sess-1') as { awake: unknown }).awake).toBe(true)
+  await $.prompt.submit({ text: 'back again', origin: { kind: 'composer' }, wait: false })
+  await step($, 'medium')
+  await clock.advance(3_000_000)
+  expect(nudges.length).toBe(1) // this chat's own on wins over Everywhere off
+  await step($, 'medium') // the nudge's turn
+  await band.press({ key: 'router-settings' })
+  await band.press({ key: 'router-f-awake-off' }) // Everywhere switched from this chat: the chat follows it
+  expect((store.get('chat:sess-1') as { awake: unknown }).awake).toBe(null)
+  expect((await band.find({ key: 'router-awake' }))?.props.label).toBe('Keep awake')
+  await clock.advance(3_000_000)
+  expect(nudges.length).toBe(1)
+  await band.unmount()
+})
+
+test('idle a few minutes, the band keeps Stop nudges ahead of the effort arrows when room is short (owner ask 2026-12-03)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  wire(on, { sent: [], nudges: [], store: new Map([['gaps', []]]), files: { '/home/.claude/routing.json': ROUTING }, read: 200_000, write: 0, ownClock: true })
+  const clock = mock.clock(on, { now: 1_000 })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases', origin: { kind: 'composer' }, wait: false })
+  await step($, 'medium')
+  // the widest band where only one of the two fits while working
+  let cols = 0
+  for (let w = 160; w >= 60 && !cols; w -= 1) {
+    const b = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: w } })
+    if ((await b.find({ key: 'router-arrow-up' })) && !(await b.find({ key: 'router-awake' }))) cols = w
+    await b.unmount()
+  }
+  expect(cols).toBeGreaterThan(0)
+  await clock.advance(6 * 60_000)
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: cols } })
+  expect(await band.find({ key: 'router-awake' })).toBeTruthy()
+  expect(await band.find({ key: 'router-arrow-up' })).toBeFalsy()
+  await band.unmount()
+})
+
+test('the band shows no keep-awake switch for a small chat', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], nudges: [], store: new Map(), files: {}, read: 5_000, write: 0, ownClock: true })
   mock.clock(on, { now: 1_000 })
@@ -2546,7 +2622,7 @@ test('with keep-awake off, once the cache lapses the band offers to compact firs
   const $ = engine as any
   const compacted: Array<unknown> = []
   const nudges: Array<{ text: string }> = []
-  wire(on, { sent: [], nudges, read: 200_000, write: 0, ownClock: true })
+  wire(on, { sent: [], nudges, read: 200_000, write: 0, ownClock: true, store: new Map() }) // the switch is kept in the store every session reads
   const clock = mock.clock(on, { now: 1_000 })
   on('session.compact', (_: unknown, e: unknown) => { compacted.push(e); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
