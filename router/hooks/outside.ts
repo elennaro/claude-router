@@ -88,8 +88,10 @@ const limitOf = (call: Call): number | string => {
   const m = call.timeout_min ?? LIMIT_MIN[call.role] ?? 20
   return typeof m === 'number' && m > 0 && m <= MAX_MIN ? m : `timeout_min must be a number of minutes above 0 and at most ${MAX_MIN}; got ${String(m)}`
 }
-const overrun = (who: string, min: number) => `${who} ran ${min} minutes, limit ${min}; split the brief or pass timeout_min (at most ${MAX_MIN})`
+const overrun = (who: string, min: number) => `${who} ran ${min} minute${min === 1 ? '' : 's'}, limit ${min}; split the brief or pass timeout_min (at most ${MAX_MIN})`
 const tail = (t: string) => t.trim().slice(-1500)
+// the end of stderr without Codex's JSON tool-log lines, short enough to read in an error
+const lastOut = (t: string) => t.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^[[{]/.test(l)).join(' ').slice(-300).trim()
 
 type Ran = { exitCode: number; stdout: string; stderr: string; timedOut: boolean }
 // $.process.run stops at ten minutes and keeps nothing it read. spawn streams instead, so a call can run longer and
@@ -147,7 +149,7 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
   if (r.timedOut) {
     const said = text || tail(r.stdout)
     if (said) return { text: `[partial answer: ${overrun('Codex', min)}]\n\n${said}`, model: pick.slug, effort }
-    return { error: `Codex ${pick.slug} (${effort}) gave no answer: ${overrun('it', min)}. Last output: ${tail(r.stderr) || 'none'}` }
+    return { error: `Codex ${pick.slug} (${effort}) gave no answer: ${overrun('it', min)}. Last output: ${lastOut(r.stderr) || 'none'}` }
   }
   if (r.exitCode === 0 && text) return { text, model: pick.slug, effort }
   return { error: `Codex ${pick.slug} (${effort}) gave no answer, exit ${r.exitCode}: ${(r.stderr || r.stdout).slice(-600)}` }
@@ -176,7 +178,7 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   const text = r.stdout.trim()
   if (r.timedOut) {
     if (text) return { text: `[partial answer: ${overrun('Antigravity', min)}]\n\n${text}`, model, effort }
-    return { error: `Antigravity ${model} gave no answer: ${overrun('it', min)}. Last output: ${tail(r.stderr) || 'none'}` }
+    return { error: `Antigravity ${model} gave no answer: ${overrun('it', min)}. Last output: ${lastOut(r.stderr) || 'none'}` }
   }
   if (r.exitCode === 0 && text) return { text, model, effort }
   return { error: `Antigravity ${model} gave no answer, exit ${r.exitCode}: ${(r.stderr || r.stdout).slice(-600)}` }

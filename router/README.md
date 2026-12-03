@@ -28,6 +28,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.24** When a Codex or Antigravity call runs out of time with nothing written, the error ends with a short readable tail of the agent's log instead of a block of raw JSON.
 - **0.9.23** Codex and Antigravity calls take `timeout_min` (default 10 for quick, 20 for review, validate and visual, 30 for deep; at most 30). A call that runs out of time returns what the agent wrote so far, marked partial, and says to split the brief or raise the limit; before, 10 minutes of work were lost. On Windows the stopped Codex process now really stops.
 - **0.9.22** Keep awake has clear scopes: a chat's own on or off wins over Everywhere, which is only the default (before, Everywhere off silenced every chat and hid the band's switch). The band's **Keep awake** / **Stop nudges** shows whatever Everywhere says, and after 5 idle minutes it stays ahead of the effort arrows. Everywhere switches (the saving features, *Units*, *Keep it for*) flipped in one session reach the others within about 10 seconds; before, they waited for a restart.
 - **0.9.21** Antigravity in write mode can run commands (tests); before, headless agy refused them all. Antigravity's write mode is not limited to the work folder; Codex's is.

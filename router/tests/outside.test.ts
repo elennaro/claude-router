@@ -57,7 +57,7 @@ test('Codex runs read-only with the standard flags, web search, the unelevated W
 })
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
-type Stub = (argv: Array<string>, o: { stdin?: string; cwd?: string }) => Promise<Ran | 'hang' | 'silent'>
+type Stub = (argv: Array<string>, o: { stdin?: string; cwd?: string }) => Promise<Ran | 'hang' | 'silent' | 'noisy'>
 // $.process.spawn and $.clock.after from a run-style stub. 'hang' writes one line, then never exits, and the limit
 // fires; 'silent' the same with nothing written.
 function host(run: Stub, rest: object = {}) {
@@ -69,8 +69,9 @@ function host(run: Stub, rest: object = {}) {
     process: {
       spawn: (req: { argv: Array<string>; input?: string; cwd?: string }) => (async function* () {
         const r = await run([...req.argv], { stdin: req.input, cwd: req.cwd })
-        if (r === 'hang' || r === 'silent') {
+        if (r === 'hang' || r === 'silent' || r === 'noisy') {
           if (r === 'hang') yield { stream: 'stdout', text: 'step 1 of 3 done\n' }
+          if (r === 'noisy') yield { stream: 'stderr', text: `${'warn: early line '.repeat(30)}\n{"type":"exec","cmd":"rg foo"}\n  [{"tool":"read"}]\nreading hooks/outside.ts\n{"type":"exec","cmd":"cat"` }
           fire()
           await new Promise(() => undefined)
           return { code: 0, signal: null }
@@ -132,6 +133,18 @@ test('a Codex call stopped at its limit with an empty answer file returns its ou
   expect('text' in r && r.text.includes('Codex ran 30 minutes, limit 30') && r.text.endsWith('step 1 of 3 done')).toBe(true)
   const e = await runCodex(codexHost(async () => 'silent').$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'review', brief: 'x' }, SOL)
   expect('error' in e && e.error.includes('gave no answer: it ran 20 minutes, limit 20; split the brief or pass timeout_min (at most 30). Last output: none')).toBe(true)
+})
+
+test('a timeout error keeps only a short, readable tail of the log: no JSON tool lines, "1 minute" (owner case 2026-12-03)', async () => {
+  const e = await runCodex(codexHost(async () => 'noisy').$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'deep', brief: 'x', timeout_min: 1 }, SOL)
+  if (!('error' in e)) throw new Error('expected an error')
+  expect(e.error.includes('it ran 1 minute, limit 1;')).toBe(true)
+  const last = e.error.split('Last output: ')[1]!
+  expect(last.endsWith('reading hooks/outside.ts')).toBe(true)
+  expect(/[{}[\]]/.test(last)).toBe(false)
+  expect(last.length <= 300).toBe(true)
+  const g = await runAgy(host(async () => 'noisy').$ as any, { family: 'argon', effort: 'high' } as any, { role: 'deep', brief: 'x', timeout_min: 1 }, ARGON)
+  expect('error' in g && g.error.endsWith('Last output: ' + last)).toBe(true)
 })
 
 test('an Antigravity call stopped at its limit returns its output so far, marked partial', async () => {
