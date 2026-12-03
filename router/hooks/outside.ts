@@ -15,10 +15,11 @@ export type OutsideTable = Partial<Record<AgentName, Partial<Record<Role, RoleTi
 const DAY = 86_400_000
 const SLOTS = 8 // rolling Codex answer files: the plugin API has no delete, so a small fixed set gets overwritten
 
-export type Env = { home: string; windows: boolean; npmRoot: string }
+export type Env = { home: string; windows: boolean; npmRoot: string; codexExe?: string }
 
 // npm's global folder moves with its prefix (nvm, a custom prefix), so npm itself is asked, once per session
 let npmRoot: Promise<string> | undefined
+let codexExe: Promise<string | undefined> | undefined
 export async function env($: EngineInterface): Promise<Env> {
   const home = ((await $.env.get('USERPROFILE')) ?? (await $.env.get('HOME')) ?? '').replace(/\\/g, '/')
   const windows = (await $.env.get('OS')) === 'Windows_NT'
@@ -27,12 +28,22 @@ export async function env($: EngineInterface): Promise<Env> {
     ? $.process.run(['cmd', '/c', 'npm', 'root', '-g'], { stdin: '', timeoutMs: 30_000 })
         .then(r => (r.exitCode === 0 && r.stdout.trim() ? r.stdout.trim().replace(/\\/g, '/') : fallback)).catch(() => fallback)
     : Promise.resolve('')
-  return { home, windows, npmRoot: await npmRoot }
+  const root = await npmRoot
+  codexExe ??= windows ? findCodexExe($, root, (await $.env.get('PROCESSOR_ARCHITECTURE')) === 'ARM64') : Promise.resolve(undefined)
+  return { home, windows, npmRoot: root, codexExe: await codexExe }
 }
 
-// npm installs Codex as a .cmd shim on Windows, which cannot start without a shell; its entry is a node script (the
-// package's declared bin), so node runs it and every argument reaches Codex exactly as given.
-const codexBin = (v: Env) => (v.windows ? ['node', `${v.npmRoot}/@openai/codex/bin/codex.js`] : ['codex'])
+// The native binary inside Codex's platform package, nested or hoisted by npm (the same places its launcher looks)
+async function findCodexExe($: EngineInterface, root: string, arm: boolean): Promise<string | undefined> {
+  const [pkg, triple] = arm ? ['codex-win32-arm64', 'aarch64-pc-windows-msvc'] : ['codex-win32-x64', 'x86_64-pc-windows-msvc']
+  const tail = `@openai/${pkg}/vendor/${triple}/bin/codex.exe`
+  for (const p of [`${root}/@openai/codex/node_modules/${tail}`, `${root}/${tail}`]) if (await $.fs.exists(p).catch(() => false)) return p
+  return undefined
+}
+
+// npm installs Codex as a .cmd shim on Windows, which cannot start without a shell. Its node launcher spawns codex.exe
+// and forwards no kill on Windows, so a stopped call left codex.exe running: codex.exe is run itself when found.
+const codexBin = (v: Env) => (v.windows ? (v.codexExe ? [v.codexExe] : ['node', `${v.npmRoot}/@openai/codex/bin/codex.js`]) : ['codex'])
 const npmBin = (v: Env) => (v.windows ? ['cmd', '/c', 'npm'] : ['npm'])
 
 async function readJson($: EngineInterface, path: string): Promise<unknown> {
@@ -67,11 +78,50 @@ let slotBase: Promise<number> | undefined
 let slotsTaken = 0
 
 // write: a side job that may change files in dir; read-only is our default for second opinions, not a vendor rule
-export type Call = { role: Role; brief: string; dir?: string; images?: Array<string>; write?: boolean }
+export type Call = { role: Role; brief: string; dir?: string; images?: Array<string>; write?: boolean; timeout_min?: number }
 export type Answer = { text: string; model: string; effort: string } | { error: string }
+
+// Minutes a call may run (owner case 2026-12-03: a 900-line review lost 10 minutes of work three times)
+export const LIMIT_MIN: Record<Role, number> = { quick: 10, review: 20, validate: 20, visual: 20, deep: 30 }
+export const MAX_MIN = 30
+const limitOf = (call: Call): number | string => {
+  const m = call.timeout_min ?? LIMIT_MIN[call.role] ?? 20
+  return typeof m === 'number' && m > 0 && m <= MAX_MIN ? m : `timeout_min must be a number of minutes above 0 and at most ${MAX_MIN}; got ${String(m)}`
+}
+const overrun = (who: string, min: number) => `${who} ran ${min} minutes, limit ${min}; split the brief or pass timeout_min (at most ${MAX_MIN})`
+const tail = (t: string) => t.trim().slice(-1500)
+
+type Ran = { exitCode: number; stdout: string; stderr: string; timedOut: boolean }
+// $.process.run stops at ten minutes and keeps nothing it read. spawn streams instead, so a call can run longer and
+// keep what was written; leaving its loop kills the child.
+async function runFor($: EngineInterface, argv: Array<string>, input: string, min: number, cwd?: string): Promise<Ran> {
+  const out = { stdout: '', stderr: '' }
+  let timer: { cancel: () => void } | undefined
+  const limit = new Promise<'limit'>(res => { timer = $.clock.after(min * 60_000, () => res('limit')) })
+  const child = $.process.spawn({ argv, input, ...(cwd ? { cwd } : {}) })
+  try {
+    for (;;) {
+      const piece = child.next()
+      piece.catch(() => undefined) // a pull that loses the race may reject after the kill
+      const n = await Promise.race([piece, limit])
+      if (n === 'limit') {
+        void child.return(undefined as never).catch(() => undefined)
+        return { ...out, exitCode: 1, timedOut: true }
+      }
+      if (n.done) return { ...out, exitCode: n.value.code ?? 1, timedOut: false }
+      out[n.value.stream] += n.value.text
+    }
+  } catch (err) {
+    return { ...out, stderr: `${out.stderr}${String(err)}`, exitCode: 1, timedOut: false }
+  } finally {
+    timer?.cancel()
+  }
+}
 
 // Second opinion (read-only) or side job (write: the work folder only) from Codex: your standard flags (no session log, plugins off, stdin closed), the newest model of the role's family.
 export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call: Call, picks: Record<string, Pick>): Promise<Answer> {
+  const min = limitOf(call)
+  if (typeof min === 'string') return { error: min }
   const pick = picks[tier.family]
   if (!pick) return { error: `Codex lists no model in the "${tier.family}" family. Update Codex (router Settings), then try again.` }
   const effort = fitEffort(tier.effort, pick.efforts) ?? tier.effort
@@ -89,11 +139,16 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
     // the brief goes on stdin ("-"): as an argument, one starting with "-" read as a flag (audit 2026-11-19)
     ...(call.dir ? ['-C', call.dir] : []), ...(call.images ?? []).flatMap(i => ['-i', i]), '-o', out, '-',
   ]
-  const r = await $.process.run(argv, { stdin: call.brief, timeoutMs: 600_000 }).catch((err: unknown) => ({ exitCode: 1, stdout: '', stderr: String(err) }))
+  const r = await runFor($, argv, call.brief, min)
   const text = String(await $.fs.read(out).catch(() => '')).trim()
   // the slot is cleared once read: no answer stays on disk, and a failed call never returns an older answer
   // shortcut: two processes can still share a slot in the same moment (no delete, no lock in a mod); fine for a second opinion
   await $.fs.write(out, '').catch(() => undefined)
+  if (r.timedOut) {
+    const said = text || tail(r.stdout)
+    if (said) return { text: `[partial answer: ${overrun('Codex', min)}]\n\n${said}`, model: pick.slug, effort }
+    return { error: `Codex ${pick.slug} (${effort}) gave no answer: ${overrun('it', min)}. Last output: ${tail(r.stderr) || 'none'}` }
+  }
   if (r.exitCode === 0 && text) return { text, model: pick.slug, effort }
   return { error: `Codex ${pick.slug} (${effort}) gave no answer, exit ${r.exitCode}: ${(r.stderr || r.stdout).slice(-600)}` }
 }
@@ -105,6 +160,8 @@ const AGY_READ_ONLY = JSON.stringify({ permissions: { deny: ['write_file(*)', 'c
 // agy has no folder limit: its file tool wrote outside cwd even with --sandbox (agy 1.5.18, 2026-11-30); the owner accepted that.
 const AGY_WRITE = JSON.stringify({ permissions: { allow: ['command(*)'], deny: ['unsandboxed(*)', 'mcp(*)'] } })
 export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, picks: Record<string, Pick>): Promise<Answer> {
+  const min = limitOf(call)
+  if (typeof min === 'string') return { error: min }
   // a family your plan lacks (Neon is paid-only) or Google retired falls back to Hydrogen, which every plan has
   const pick = picks[tier.family] ?? picks.hydrogen
   if (!pick) return { error: `Antigravity lists no model in the "${tier.family}" or "hydrogen" family. Update Antigravity (router Settings), then try again.` }
@@ -115,10 +172,12 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   // -p is a plain flag and the brief a positional argument: one starting with "-" gets a leading newline, so no parser reads it as a flag
   const brief = (call.brief.startsWith('-') ? `\n${call.brief}` : call.brief) + images
   const mode = call.write === true ? ['--mode', 'accept-edits', '--settings', AGY_WRITE] : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
-  const r = await $.process.run(['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text'], {
-    stdin: '', timeoutMs: 600_000, ...(call.dir ? { cwd: call.dir } : {}),
-  }).catch((err: unknown) => ({ exitCode: 1, stdout: '', stderr: String(err) }))
+  const r = await runFor($, ['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text'], '', min, call.dir)
   const text = r.stdout.trim()
+  if (r.timedOut) {
+    if (text) return { text: `[partial answer: ${overrun('Antigravity', min)}]\n\n${text}`, model, effort }
+    return { error: `Antigravity ${model} gave no answer: ${overrun('it', min)}. Last output: ${tail(r.stderr) || 'none'}` }
+  }
   if (r.exitCode === 0 && text) return { text, model, effort }
   return { error: `Antigravity ${model} gave no answer, exit ${r.exitCode}: ${(r.stderr || r.stdout).slice(-600)}` }
 }

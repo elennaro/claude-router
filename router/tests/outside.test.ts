@@ -32,20 +32,18 @@ const AGY = [
   'claude-opus-5-5-high\tClaude Opus 5.5 (High)',
 ].join('\n')
 
+// first in the file: the answer slot counts up across calls (module state), and this test reads slot 5
 test('Codex runs read-only with the standard flags, web search, the unelevated Windows sandbox, the brief on stdin', async () => {
   const runs: Array<{ argv: Array<string>; stdin?: string }> = []
   const files: Record<string, string> = {}
-  const $ = { // only what runCodex touches
+  const { $ } = host(async (argv, o) => { // only what runCodex touches
+    runs.push({ argv, stdin: o.stdin })
+    files[argv[argv.indexOf('-o') + 1]!] = 'looks fine'
+    return { exitCode: 0, stdout: '', stderr: '' }
+  }, {
     store: { get: async () => 4, set: async () => undefined },
     fs: { write: async (p: string, t: string) => { files[p] = t }, read: async (p: string) => files[p] ?? '' },
-    process: {
-      run: async (argv: Array<string>, o: { stdin?: string }) => {
-        runs.push({ argv, stdin: o.stdin })
-        files[argv[argv.indexOf('-o') + 1]!] = 'looks fine'
-        return { exitCode: 0, stdout: '', stderr: '' }
-      },
-    },
-  }
+  })
   const v = { home: '/home', windows: true, npmRoot: '/appdata/npm/node_modules' }
   const a = await runCodex($ as any, v, { family: 'sol', effort: 'high' } as any, { role: 'review', brief: 'check it', dir: '/proj' }, { sol: { slug: 'gpt-6.2-sol', version: '6.2', efforts: ['low', 'high'] } } as any)
   expect(a).toEqual({ text: 'looks fine', model: 'gpt-6.2-sol', effort: 'high' })
@@ -58,18 +56,102 @@ test('Codex runs read-only with the standard flags, web search, the unelevated W
   expect(files['/home/.claude/router/codex/answer-5.md']).toBe('') // nothing stays on disk
 })
 
-test('a failed Codex call never returns text left in its answer file', async () => {
-  const files: Record<string, string> = {}
+type Ran = { exitCode: number; stdout: string; stderr: string }
+type Stub = (argv: Array<string>, o: { stdin?: string; cwd?: string }) => Promise<Ran | 'hang' | 'silent'>
+// $.process.spawn and $.clock.after from a run-style stub. 'hang' writes one line, then never exits, and the limit
+// fires; 'silent' the same with nothing written.
+function host(run: Stub, rest: object = {}) {
+  const limits: Array<number> = []
+  let fire = () => undefined as void
   const $ = {
-    store: { get: async () => 0, set: async () => undefined },
-    fs: { write: async (p: string, t: string) => { files[p] = t }, read: async (p: string) => files[p] ?? '' },
+    ...rest,
+    clock: { after: (ms: number, fn: () => void) => { limits.push(ms); fire = fn; return { cancel: () => { fire = () => undefined } } } },
     process: {
-      run: async (argv: Array<string>) => {
-        files[argv[argv.indexOf('-o') + 1]!] = 'an answer from another call' // written by someone else meanwhile
-        return { exitCode: 1, stdout: '', stderr: 'rate limited' }
-      },
+      spawn: (req: { argv: Array<string>; input?: string; cwd?: string }) => (async function* () {
+        const r = await run([...req.argv], { stdin: req.input, cwd: req.cwd })
+        if (r === 'hang' || r === 'silent') {
+          if (r === 'hang') yield { stream: 'stdout', text: 'step 1 of 3 done\n' }
+          fire()
+          await new Promise(() => undefined)
+          return { code: 0, signal: null }
+        }
+        if (r.stdout) yield { stream: 'stdout', text: r.stdout }
+        if (r.stderr) yield { stream: 'stderr', text: r.stderr }
+        return { code: r.exitCode, signal: null }
+      })(),
     },
   }
+  return { $, limits }
+}
+const SOL = { sol: { slug: 'gpt-6.2-sol', version: '6.2', efforts: ['high'] } } as any
+const ARGON = { argon: { slug: 'gemini-4-argon', version: '4', efforts: ['high'] } } as any
+const V = { home: '/h', windows: false, npmRoot: '' }
+const codexHost = (run: Stub, files: Record<string, string> = {}) =>
+  host(run, { store: { get: async () => 0, set: async () => undefined }, fs: { write: async (p: string, t: string) => { files[p] = t }, read: async (p: string) => files[p] ?? '' } })
+
+test('each role has its own time limit; timeout_min overrides it, up to 30 minutes (owner case 2026-12-03)', async () => {
+  const c = codexHost(async () => ({ exitCode: 0, stdout: '', stderr: '' }))
+  const a = host(async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }))
+  for (const role of ['quick', 'review', 'validate', 'visual', 'deep']) {
+    await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role, brief: 'x' } as any, SOL)
+    await runAgy(a.$ as any, { family: 'argon', effort: 'high' } as any, { role, brief: 'x' } as any, ARGON)
+  }
+  expect(c.limits.map(ms => ms / 60_000)).toEqual([10, 20, 20, 20, 30])
+  expect(a.limits.map(ms => ms / 60_000)).toEqual([10, 20, 20, 20, 30])
+  await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'quick', brief: 'x', timeout_min: 25 }, SOL)
+  await runAgy(a.$ as any, { family: 'argon', effort: 'high' } as any, { role: 'quick', brief: 'x', timeout_min: 30 }, ARGON)
+  expect(c.limits.at(-1)).toBe(25 * 60_000)
+  expect(a.limits.at(-1)).toBe(30 * 60_000)
+})
+
+test('timeout_min above 30 is refused before anything runs', async () => {
+  let ran = 0
+  const c = codexHost(async () => { ran++; return { exitCode: 0, stdout: '', stderr: '' } })
+  for (const t of [31, 0, '20' as any]) {
+    const r = await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'deep', brief: 'x', timeout_min: t }, SOL)
+    expect('error' in r && r.error.includes('at most 30')).toBe(true)
+    const g = await runAgy(host(async () => { ran++; return { exitCode: 0, stdout: 'ok', stderr: '' } }).$ as any, { family: 'argon', effort: 'high' } as any, { role: 'deep', brief: 'x', timeout_min: t }, ARGON)
+    expect('error' in g && g.error.includes('at most 30')).toBe(true)
+  }
+  expect(ran).toBe(0)
+})
+
+test('a Codex call stopped at its limit returns what it wrote, marked partial; the slot is still cleared', async () => {
+  const files: Record<string, string> = {}
+  const c = codexHost(async argv => { files[argv[argv.indexOf('-o') + 1]!] = 'Finding 1: the loop never ends'; return 'hang' }, files)
+  const r = await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'review', brief: 'x' }, SOL)
+  expect('text' in r && r.text.startsWith('[partial answer: Codex ran 20 minutes, limit 20; split the brief or pass timeout_min')).toBe(true)
+  expect('text' in r && r.text.endsWith('Finding 1: the loop never ends')).toBe(true)
+  expect(Object.values(files)).toEqual([''])
+})
+
+test('a Codex call stopped at its limit with an empty answer file returns its output so far, or else names the cause and the next step', async () => {
+  const c = codexHost(async () => 'hang')
+  const r = await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'deep', brief: 'x' }, SOL)
+  // stdout's tail is what Codex said so far
+  expect('text' in r && r.text.includes('Codex ran 30 minutes, limit 30') && r.text.endsWith('step 1 of 3 done')).toBe(true)
+  const e = await runCodex(codexHost(async () => 'silent').$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'review', brief: 'x' }, SOL)
+  expect('error' in e && e.error.includes('gave no answer: it ran 20 minutes, limit 20; split the brief or pass timeout_min (at most 30). Last output: none')).toBe(true)
+})
+
+test('an Antigravity call stopped at its limit returns its output so far, marked partial', async () => {
+  const r = await runAgy(host(async () => 'hang').$ as any, { family: 'argon', effort: 'high' } as any, { role: 'visual', brief: 'x' }, ARGON)
+  expect('text' in r && r.text).toBe('[partial answer: Antigravity ran 20 minutes, limit 20; split the brief or pass timeout_min (at most 30)]\n\nstep 1 of 3 done')
+})
+
+test('on Windows, codex.exe runs itself, so stopping the call stops Codex (its node launcher forwards no kill)', async () => {
+  const runs: Array<Array<string>> = []
+  const c = codexHost(async argv => { runs.push(argv); return { exitCode: 0, stdout: '', stderr: '' } })
+  await runCodex(c.$ as any, { home: '/h', windows: true, npmRoot: '/npm', codexExe: '/npm/codex.exe' }, { family: 'sol', effort: 'high' } as any, { role: 'quick', brief: 'x' }, SOL)
+  expect(runs[0]!.slice(0, 2)).toEqual(['/npm/codex.exe', 'exec'])
+})
+
+test('a failed Codex call never returns text left in its answer file', async () => {
+  const files: Record<string, string> = {}
+  const { $ } = codexHost(async argv => {
+    files[argv[argv.indexOf('-o') + 1]!] = 'an answer from another call' // written by someone else meanwhile
+    return { exitCode: 1, stdout: '', stderr: 'rate limited' }
+  }, files)
   const a = await runCodex($ as any, { home: '/h', windows: false, npmRoot: '' }, { family: 'sol', effort: 'high' } as any, { role: 'review', brief: '- a bullet first' }, { sol: { slug: 'gpt-6.2-sol', version: '6.2', efforts: ['high'] } } as any)
   expect('error' in a && a.error.includes('rate limited')).toBe(true)
 })
@@ -79,18 +161,19 @@ test('on Windows, Codex is found where npm says its global packages live (a cust
   const vars: Record<string, string> = { USERPROFILE: 'C:\\Users\\u', OS: 'Windows_NT', APPDATA: 'C:\\Users\\u\\AppData\\Roaming' }
   const $ = {
     env: { get: async (k: string) => vars[k] },
+    fs: { exists: async (p: string) => p === 'D:/nvm/v24/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe' }, // hoisted by npm
     process: { run: async (argv: Array<string>) => { asked.push(argv); return { exitCode: 0, stdout: 'D:\\nvm\\v24\\node_modules\r\n', stderr: '' } } },
   }
   const v = await env($ as any)
   expect(asked[0]).toEqual(['cmd', '/c', 'npm', 'root', '-g'])
   expect(v.npmRoot).toBe('D:/nvm/v24/node_modules')
+  expect(v.codexExe).toBe('D:/nvm/v24/node_modules/@openai/codex-win32-x64/vendor/x86_64-pc-windows-msvc/bin/codex.exe')
   await env($ as any)
   expect(asked.length).toBe(1) // asked once per session
 })
 
 test('an Antigravity role whose family the plan lacks or Google retired runs on Hydrogen, at the nearest effort it has', async () => {
-  const runs: Array<Array<string>> = []
-  const $ = { process: { run: async (argv: Array<string>) => { runs.push(argv); return { exitCode: 0, stdout: 'ok', stderr: '' } } } }
+  const { $ } = host(async () => ({ exitCode: 0, stdout: 'ok', stderr: '' }))
   const picks = newestAgy(AGY) // argon, hydrogen, flash: no neon
   const a = await runAgy($ as any, BUILTIN.outside.antigravity!.deep as any, { role: 'deep', brief: 'think' }, picks)
   expect(a).toEqual({ text: 'ok', model: 'gemini-4-hydrogen-xhigh', effort: 'xhigh' })
@@ -103,14 +186,14 @@ test('no Antigravity role uses a family leaving on 2026-11-30 (Argon, 3.8 Flash)
 
 test('an Antigravity brief that starts with "-" cannot be read as a flag', async () => {
   const runs: Array<Array<string>> = []
-  const $ = { process: { run: async (argv: Array<string>) => { runs.push(argv); return { exitCode: 0, stdout: 'ok', stderr: '' } } } }
+  const { $ } = host(async argv => { runs.push(argv); return { exitCode: 0, stdout: 'ok', stderr: '' } })
   await runAgy($ as any, { family: 'argon', effort: 'high' } as any, { role: 'visual', brief: '--help me review' }, { argon: { slug: 'gemini-4-argon', version: '4', efforts: ['high'] } } as any)
   expect(runs[0]![2]).toBe('\n--help me review')
 })
 
 test('Antigravity runs with writes, commands and MCP denied for the session (owner case 2026-11-25: plan mode alone wrote a file)', async () => {
   const runs: Array<Array<string>> = []
-  const $ = { process: { run: async (argv: Array<string>) => { runs.push(argv); return { exitCode: 0, stdout: 'ok', stderr: '' } } } }
+  const { $ } = host(async argv => { runs.push(argv); return { exitCode: 0, stdout: 'ok', stderr: '' } })
   await runAgy($ as any, { family: 'argon', effort: 'high' } as any, { role: 'review', brief: 'look' }, { argon: { slug: 'gemini-4-argon', version: '4', efforts: ['high'] } } as any)
   const argv = runs[0]!
   expect(argv).not.toContain('--dangerously-skip-permissions')
@@ -121,11 +204,7 @@ test('Antigravity runs with writes, commands and MCP denied for the session (own
 test('write: true lets Codex and Antigravity change the work folder; anything else stays read-only (owner ask 2026-11-30)', async () => {
   const runs: Array<Array<string>> = []
   const files: Record<string, string> = {}
-  const $ = {
-    store: { get: async () => 0, set: async () => undefined },
-    fs: { write: async (p: string, t: string) => { files[p] = t }, read: async (p: string) => files[p] ?? '' },
-    process: { run: async (argv: Array<string>) => { runs.push(argv); files[argv[argv.indexOf('-o') + 1]!] = 'done'; return { exitCode: 0, stdout: 'done', stderr: '' } } },
-  }
+  const { $ } = codexHost(async argv => { runs.push(argv); files[argv[argv.indexOf('-o') + 1]!] = 'done'; return { exitCode: 0, stdout: 'done', stderr: '' } }, files)
   const v = { home: '/h', windows: false, npmRoot: '' }
   const sol = { sol: { slug: 'gpt-6.2-sol', version: '6.2', efforts: ['high'] } } as any
   const argon = { argon: { slug: 'gemini-4-argon', version: '4', efforts: ['high'] } } as any

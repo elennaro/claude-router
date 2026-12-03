@@ -8,7 +8,7 @@ import { type SliderProps, sliderSvg } from './slider'
 import { claudeFamily } from './latest'
 import {
   type AgentName, type Call, type Env, type PriceCheck, type Tool, type Versions, ROLES, agyModels, checkPrices, checkVersions, codexModels,
-  env, runAgy, runCodex, updateTool, versions,
+  LIMIT_MIN, MAX_MIN, env, runAgy, runCodex, updateTool, versions,
 } from './outside'
 import {
   type Ask, AUTO, BUILTIN, DELEGATE_ID, delegateSection, wantsDelegate, CLASS_LABELS, type Config, type Usage, type SessionWindow, adviseSwitch, agentTier, autoModel, classifierPrompt, firstModel, parseSessionCheck, sessionCheckPrompt, sessionCheckSystem, classifierSystem, classifyByRules, costUsd, explicitAsk, family,
@@ -1369,7 +1369,7 @@ export const register: Register = on => {
       const roles = ROLES.map(r => { const t = s.cfg.outside[name]?.[r]; return t ? `${r}: ${t.why ?? t.family}` : '' }).filter(Boolean).join('; ')
       await $.tool.register({
         name,
-        description: `Ask ${label} for a second opinion (read-only) or a side job (write: true) on its newest model for the role, with the standard flags. Roles: ${roles}. Returns the agent's answer as text.`,
+        description: `Ask ${label} for a second opinion (read-only) or a side job (write: true) on its newest model for the role, with the standard flags. Roles: ${roles}. Returns the agent's answer as text. One file or one question per call: a brief with several files and several topics is the usual cause of a timeout.`,
         inputSchema: {
           type: 'object',
           properties: {
@@ -1380,6 +1380,7 @@ export const register: Register = on => {
             write: { type: 'boolean', description: name === 'codex'
               ? 'true lets Codex change files and run commands inside dir only (a side job: fix, implement, run tests). Default false: read-only, for reviews'
               : 'true lets Antigravity change files and run commands (a side job). It is NOT limited to dir: it can edit any file the user can. Default false: read-only, for reviews' },
+            timeout_min: { type: 'number', description: `Minutes the call may run before it is stopped and what it wrote so far comes back marked partial. Default: ${ROLES.map(r => `${r} ${LIMIT_MIN[r]}`).join(', ')}. At most ${MAX_MIN}` },
           },
           required: ['role', 'brief'],
         },
