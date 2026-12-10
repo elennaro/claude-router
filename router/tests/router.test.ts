@@ -3847,6 +3847,67 @@ test('panel buttons do what they say: Board writes and opens the page, the widge
   await panel.unmount()
 })
 
+// ---- Gaps the mutation sample of 2026-12-10 found (32 of 40 caught) ----
+
+test("This chat > Routing: Effort leaves the model alone, Models leaves the effort alone", { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const o = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 5_000, files: { '/home/.claude/routing.json': JSON.stringify({ classes: { explore: { model: 'haiku', effort: 'high' } } }) }, haiku: (e: unknown) => (/weather/.test(JSON.stringify(e)) ? 'explore 0.95' : 'critique 0.95') }
+  wire(on, o)
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await band.press({ key: 'router-settings' })
+  await band.press({ key: 'router-chat-effort' })
+  await $.prompt.submit({ text: REVIEW })
+  await step($, 'medium')
+  expect([o.models.at(-1), o.sent.at(-1)]).toEqual(['claude-opus-5-5', 'high'])
+  await band.press({ key: 'router-chat-models' })
+  await $.prompt.submit({ text: 'tell me the weather again' })
+  await step($, 'medium')
+  expect([o.models.at(-1), o.sent.at(-1)]).toEqual(['haiku', 'medium'])
+  await band.unmount()
+})
+
+test('Training: a subagent the router moved logs one agent row; one whose model the main model named logs none', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const batches: Array<Array<Step>> = []
+  const store = new Map<string, unknown>([['features', { labels: true }]])
+  wire(on, { sent: [], batches, store, tokens: 5_000, files: { '/home/.claude/routing.json': ROUTING } })
+  let n = 0
+  on('agent.spawn', (_: unknown, e: { model?: string }) => ({ model: e.model ?? 'inherit', agentId: `sub${++n}` }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await $.agent.spawn({ prompt: 'Review this diff for bugs', subagentType: 'general-purpose', parentModel: 'claude-opus-5-5', model: 'opus' })
+  await $.agent.spawn({ prompt: 'find where the config is loaded, at low effort', parentModel: 'claude-opus-5-5', subagentType: 'Explore' }) // its effort is the brief's: only the model moved
+  await end($)
+  const rows = batches.flat().filter(x => x.sql.includes('INTO switches')).map(x => x.params ?? [])
+  expect(rows.map(r => [r[5], r[6], r[8]])).toEqual([['agent', 'opus', 'haiku']])
+})
+
+test('Stats counts a turn the router sent at another effort as rerouted, once per turn', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  wire(on, { sent: [], tokens: 5_000, haiku: 'critique 0.95' })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  await panel.press({ key: 'router-tab-stats' })
+  const rerouted = async () => Number(/(\d+) turns?, /.exec((await panel.find({ type: 'Svg' }))?.props.source ?? '')?.[1])
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium') // medium asked, high sent
+  await step($, 'medium') // the same turn: still one
+  expect(await rerouted()).toBe(1)
+})
+
+test('Settings shows Routing Everywhere off when another session turned it off, and the Cache tab says empty only before the first reply', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  wire(on, { sent: [], tokens: 5_000, files: { '/home/.claude/routing.json': JSON.stringify({ mode: 'off' }) } })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  expect(await panel.find({ type: 'Text', text: 'Nothing cached yet: this fills after the first reply.' })).toBeTruthy()
+  await panel.press({ key: 'router-tab-settings' })
+  expect((await panel.find({ key: 'router-global-off' }))?.props.variant).toBe('primary')
+  expect((await panel.find({ key: 'router-global-on' }))?.props.variant).not.toBe('primary')
+  await panel.unmount()
+})
+
 // Effort, by precedence: words in the prompt > this chat's pick > the picker moved by you > auto (the task's class).
 // Each row: what is set, then the effort the next request runs at and the effort the band shows between its arrows.
 const REVIEW = 'please review this PR for bugs and missing edge cases'
