@@ -960,10 +960,23 @@ async function resumeAwake($: EngineInterface, s: State) {
     s.prev = { ...NO_PREV, at: l.at, model: family(l.model) }
     s.lastContext = l.ctx
     s.awakeSince = l.since
-    const now = await $.clock.now()
-    if (now - l.at < CACHE_LIFE_MS) arm($, s, l.model, Math.max(0, l.at + AWAKE_PING_MS - now))
-    else await armCold($, s, l.model, now)
+    await armFromLastStep($, s)
   }
+}
+// Keep-awake's timer from the main chat's last step: warm, the nudge on time (at once when it is overdue); past the
+// hour, the compact-first offer.
+async function armFromLastStep($: EngineInterface, s: State) {
+  const now = await $.clock.now()
+  if (now - s.prev.at < CACHE_LIFE_MS) arm($, s, s.prev.model, Math.max(0, s.prev.at + AWAKE_PING_MS - now))
+  else await armCold($, s, s.prev.model, now)
+}
+// A keep-awake switch flipped (this chat, Everywhere, or Everywhere from another session): the timer follows at once,
+// not at the next message (owner case 2026-12-09). An open turn's end arms it anyway.
+async function rearmAwake($: EngineInterface, s: State) {
+  const hasStep = s.prev.at > 0
+  if (!hasStep || s.openTurn || s.headless || s.cfg.mode === 'off') return
+  s.awakeStop = '' // a switch pressed on purpose starts the stretch's checks over
+  await armFromLastStep($, s)
 }
 
 // The band's buttons open the Router panel on a tab: a pane of its own, so nothing grows above the prompt.
@@ -989,6 +1002,7 @@ async function setUnits($: EngineInterface, u: 'usd' | 'plan') {
 async function setChatAwake($: EngineInterface, s: State, isOn: boolean | null) {
   await update($, chatAwake, () => isOn)
   await keepChat($, s, { awake: isOn })
+  await rearmAwake($, s)
 }
 
 // How long keep-awake keeps an idle chat warm, for this session and every later one.
@@ -1070,12 +1084,13 @@ async function rateSwitch($: EngineInterface, s: State, id: string, label: 'good
 // Settings' Everywhere switches (features, units, keep-awake hours) live in the plugin store every session shares, while
 // each session draws from its own atoms: read at start and again with followScope, so a switch flipped in one session
 // reaches the others (owner case 2026-12-03: keep awake turned on in one chat stayed off in the rest). Only a change redraws.
-async function followEverywhere($: EngineInterface) {
+async function followEverywhere($: EngineInterface, s: State) {
   const kept = ((await $.store.get('features').catch(() => undefined)) ?? {}) as Partial<Features>
   // only today's switches: an older version's key (0.8.1's "idle") is dropped
   const f: Features = { autoSwitch: kept.autoSwitch ?? true, sizing: kept.sizing ?? true, pastes: kept.pastes ?? true, awake: kept.awake ?? true, labels: kept.labels ?? false }
   const was = await read($, features)
   if ((Object.keys(f) as Array<keyof Features>).some(k => f[k] !== was[k])) await update($, features, () => f)
+  if (f.awake !== was.awake) await rearmAwake($, s)
   const u = (await $.store.get('units').catch(() => undefined)) === 'plan' ? 'plan' : 'usd'
   if (u !== (await read($, units))) await update($, units, () => u)
   const stored = Number(await $.store.get('awakeHours').catch(() => undefined))
@@ -1090,7 +1105,7 @@ async function followScope($: EngineInterface, s: State) {
   const now = await $.clock.now()
   if (now - s.scopeAt < 10_000 || !s.home) return
   s.scopeAt = now
-  await followEverywhere($)
+  await followEverywhere($, s)
   const modeOf = async (path: string) => {
     try { return (await $.fs.exists(path)) ? (JSON.parse(String(await $.fs.read(path))) as { mode?: unknown }).mode ?? null : null } catch { return undefined } // a half-written file: look again later
   }
@@ -1358,7 +1373,7 @@ export const register: Register = on => {
     const said = ((await $.session.messages().catch(() => [])) as Array<SessionMessage> | undefined) ?? []
     s.answered = said.filter(m => m.role === 'user' && m.text.trim() && !m.toolResults?.length && m.text !== AWAKE_TEXT).length
     await seedMix($).catch(() => undefined)
-    await followEverywhere($)
+    await followEverywhere($, s)
     void refreshPlan($, s).catch(() => undefined)
     await $.command.register({
       name: 'route',
@@ -1889,8 +1904,10 @@ export const register: Register = on => {
     const undoLabel = f.v.isOn && picked.by === 'auto' && picked.model ? `Picked ${pretty(picked.model)} for this chat · Undo` : ''
     const net = netWords(f.chat, f.fmt)
     const K = kt(s.lastContext)
-    // keep awake for this chat in one press (owner ask 2026-11-27), only where nudges could run, whatever Everywhere says
-    const awakeLabel = f.v.isOn && s.lastContext >= AWAKE_MIN ? (f.chatAwake ? 'Stop nudges' : 'Keep awake') : ''
+    // keep awake for this chat in one press (owner ask 2026-11-27), whatever Everywhere says; also in a small or just
+    // compacted chat, so the choice can be made ahead (owner case 2026-12-09); nudges still start at AWAKE_MIN
+    const awakeLabel = f.v.isOn ? (f.chatAwake ? 'Stop nudges' : 'Keep awake') : ''
+    const canNudge = s.lastContext >= AWAKE_MIN
     // idle a few minutes (no turn open): nudges are what matters now, so their switch outranks the effort arrows (owner ask 2026-12-03)
     const idle = !s.openTurn && s.prev.at > 0 && f.at - s.prev.at >= IDLE_AWAKE_MS
     // the whole router on or off for this chat in one press (owner ask 2026-11-28): Settings > This chat > Routing, kept per chat
@@ -1909,11 +1926,13 @@ export const register: Register = on => {
       { key: 'settings', forms: ['Settings'], button: true, required: true },
       // the effort arrows: two 1-cell buttons 2 cells off the effort, in place of the lead's ' (auto)'; on the desktop that
       // nets about one 4-character button (its padding is the most of it)
-      ...(idle ? [awakePart, arrowsPart] : [arrowsPart, awakePart]),
+      ...(!canNudge ? [arrowsPart] : idle ? [awakePart, arrowsPart] : [arrowsPart, awakePart]),
       // owner 2026-11-29: Stop router gives way first (it is also Settings > This chat > Routing), so Stop nudges stays
       { key: 'power', forms: [power], button: true },
       { key: 'board', forms: ['Board'], button: true },
       { key: 'switches', forms: f.feats.labels ? ['Switches'] : [], button: true },
+      // a chat too small to nudge yet: its switch only where nothing else needs the room
+      ...(canNudge ? [] : [awakePart]),
       { key: 'cache', forms: !f.v.isOn || left === undefined ? ['Cache'] : left === 0 ? ['Cache expired'] : [`Cache ${K} · ${left} min left`, `Cache · ${left} min left`, 'Cache'], button: true, required: true },
       { key: 'hit', forms: f.v.isOn && f.hit !== undefined ? [`hit ${f.hit}%`] : [] },
     ])
