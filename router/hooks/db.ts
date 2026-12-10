@@ -120,8 +120,9 @@ export const usageRow = (day: string, session: string, who: string, model: strin
 
 // as-is: the effort the step came with (the picker's, or one the person set later); class: the task class's effort;
 // unhappy: the class's raised by unhappy replies; pick: the person's pick in Settings; asked: named in the prompt;
-// agent: a subagent's routed effort; nudge: keep-awake's low; probe: an eval's forced effort.
-export type EffortWhy = 'as-is' | 'class' | 'unhappy' | 'pick' | 'asked' | 'agent' | 'nudge' | 'adjust' | 'probe'
+// agent: a subagent's routed effort; nudge: keep-awake's low; probe: an eval's forced effort; held: the effort that last
+// ran, kept while auto effort pauses (a change would rewrite the cache).
+export type EffortWhy = 'as-is' | 'class' | 'unhappy' | 'pick' | 'asked' | 'agent' | 'nudge' | 'adjust' | 'probe' | 'held'
 export type EffortOf = { effort: string; asked: string; cls: string; why: EffortWhy }
 export const effortRow = (day: string, session: string, who: string, model: string, d: EffortOf, usd: number, base: number, extra: number): Step => ({
   sql: `INSERT INTO efforts VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?) ON CONFLICT (day, session, who, model, effort, asked, cls, why) DO UPDATE SET steps = steps + 1, usd = usd + excluded.usd, base = base + excluded.base, extra = extra + excluded.extra`,

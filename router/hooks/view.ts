@@ -30,13 +30,14 @@ export const switchCost = (usd: number | undefined, isNew: boolean, compacts = f
 // given, each part takes the longest form that still fits (a required part may grow, an optional one appears). Every
 // number is counted at 3 digits or more, so a value growing a digit ("9 min" to "41 min", "$9.99" to "$10.00") never
 // makes a part appear or vanish: the row stays put as the numbers tick (owner case 2026-11-27).
-// A desktop button is ~1.1 cells a character plus 4 of padding (tests/uikit.ts DESK, measured on a screenshot).
+// A desktop button is ~1.1 cells a character plus DESK_PAD of padding (tests/uikit.ts DESK, measured on screenshots).
+export const DESK_PAD = 2
 export type BandPart = { key: string; forms: Array<string>; button?: boolean; required?: boolean }
 export function bandFit(width: number, desk: boolean, parts: Array<BandPart>): Record<string, string> {
   // a percent at its widest ("99.4%"), money at $999.99, any other number at 3 digits
   // shortcut: a saving of $1000 or more is counted short by a cell; widen the money form if bands ever show that
   const steady = (t: string) => t.replace(/\d+(\.\d+)?%/g, '##.#%').replace(/\$\d+(\.\d+)?/g, '$###.##').replace(/\d+/g, d => '#'.repeat(Math.max(3, d.length))).length
-  const cost = (t: string, p: BandPart) => (p.button && desk ? Math.ceil(steady(t) * 1.1) + 4 : steady(t)) + 2
+  const cost = (t: string, p: BandPart) => (p.button && desk ? Math.ceil(steady(t) * 1.1) + DESK_PAD : steady(t)) + 2
   const out: Record<string, string> = {}
   let room = width - 2 // a glyph may be 2 cells wide in some locales
   for (const p of parts) if (p.required && p.forms.length) { out[p.key] = p.forms[p.forms.length - 1]!; room -= cost(out[p.key]!, p) }

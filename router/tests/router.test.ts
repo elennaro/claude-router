@@ -972,7 +972,8 @@ const PANE = {
 
 const BAND_SITE = {
   plugin: 'router', component: 'AbovePrompt',
-  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 100, scroll: { offset: 0, bodyRows: 12 }, view: {} },
+  // wide enough for every part: tests of what a button does are not tests of what fits (those set their width)
+  props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: 160, scroll: { offset: 0, bodyRows: 12 }, view: {} },
 } as const
 const PANEL = {
   plugin: 'router', component: 'Pane', requestId: 'router-panel',
@@ -1025,7 +1026,7 @@ test('the band is one row; Stats opens the card; Settings turns routing off for 
   await step($, 'high')
 
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
-  expect(await band.find({ type: 'Text', text: 'Haiku low (auto)' })).toBeTruthy()
+  expect([await band.find({ type: 'Text', text: 'Haiku' }), await band.find({ type: 'Text', text: 'low' })].every(Boolean)).toBe(true)
   expect(await band.find({ type: 'Text', text: 'saved $0.00' })).toBeTruthy()
   expect(await band.find({ type: 'Text', text: /fits this task better/ })).toBeFalsy() // the turn moved by itself: no tip
   expect(await band.find({ type: 'Svg' })).toBeFalsy()
@@ -1044,7 +1045,7 @@ test('the band is one row; Stats opens the card; Settings turns routing off for 
   await band.press({ key: 'router-global-off' })
   expect(JSON.parse(files['/home/.claude/routing.json'] ?? '{}').mode).toBe('off')
   await band.press({ key: 'router-project-on' }) // the project switch wins over Everywhere
-  expect(await band.find({ type: 'Text', text: 'Haiku low (auto)' })).toBeTruthy()
+  expect([await band.find({ type: 'Text', text: 'Haiku' }), await band.find({ type: 'Text', text: 'low' })].every(Boolean)).toBe(true)
 
   await band.press({ key: 'router-chat-off' })
   expect(await band.find({ type: 'Text', text: 'off in this chat' })).toBeTruthy()
@@ -1267,8 +1268,10 @@ test('the band model arrows aim one family at a time and switch only from the ro
   await band.press({ key: 'router-aim-down' }) // Opus → Sonnet
   await band.press({ key: 'router-aim-down' }) // → Haiku
   expect(await band.find({ type: 'Text', text: /^Haiku for this chat\? Switching re-reads the chat: about \$/ })).toBeTruthy()
-  await band.press({ key: 'router-aim-down' })
-  expect(toasts.at(-1)).toBe('Haiku is already the lowest model')
+  // the lowest: the arrow stays, grey, takes no press, and says why on hover (owner ask 2026-12-10)
+  const end = await band.find({ key: 'router-aim-down' })
+  expect(end?.type).toBe('Box')
+  expect(JSON.stringify(end)).toContain('Already the lowest model')
   await step($, 'medium')
   expect(models.at(-1)).not.toBe('haiku') // nothing switched by the arrows alone
   await band.press({ key: 'router-aim-up' }) // back to Sonnet
@@ -1840,7 +1843,7 @@ test('with a real cache the widget and the Stats card show its size, what losing
   const sheet = (await band.panel.findAll({ type: 'Text' })).map((x: { text: string }) => x.text)
   for (const t of ['Cache: 100K of 200K', 'Lose the cache', '$0.80', 'Switch to Haiku', '$0.10', 'Switch to Sonnet', '$0.40', 'Switch to Fable', '$1.60', 'Compact now', 'about $0.60', 'Keep it warm', 'about $0.02']) expect(sheet).toContain(t)
   expect(await band.panel.find({ type: 'Text', text: 'Warm for 60 min more' })).toBeTruthy() // the hour left, as a bar
-  expect((await band.band.find({ key: 'router-cache' }))?.props.label).toBe('Cache') // the cache is the Cache button itself, its words a tabular Text inside; a 100-cell desktop row keeps Board and keep awake first
+  expect((await band.band.find({ key: 'router-cache' }))?.props.label).toBe('Cache 100K · 60 min left') // the cache is the Cache button itself, its words a tabular Text inside; a wide band has room for its longest words
   // compact and proportional (owner ask 2026-11-26): a heading opens each block, blank lines only between blocks; the
   // note sits beside its price when there is room and under it when narrow
   type N = { type: string; props?: Record<string, unknown>; children?: Array<N | string> }
@@ -1960,9 +1963,9 @@ test('keep awake after a restart or a plugin reload: a warm chat nudges on time 
   wire(on, { sent: [], nudges, store, files: {}, read: 200_000, write: 0, ownClock: true })
   const clock = mock.clock(on, { now })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 140 } })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 180 } })
   expect((await band.find({ key: 'router-awake' }))?.props.label).toBe('Stop nudges')
-  expect((await band.find({ key: 'router-cache' }))?.props.label).toBe('Cache · 30 min left') // the countdown from the real last step
+  expect((await band.find({ key: 'router-cache' }))?.props.label).toMatch(/· 30 min left$/) // the countdown from the real last step
   await clock.advance(19 * 60_000)
   expect(nudges.length).toBe(0)
   await clock.advance(60_000) // 50 minutes after the last step before the restart
@@ -2273,26 +2276,28 @@ test("keep awake off Everywhere: the band offers it for this chat, and this chat
   await band.unmount()
 })
 
-test('idle a few minutes, the band keeps Stop nudges ahead of the effort arrows when room is short (owner ask 2026-12-03)', { timeoutMs: 20_000 }, async (engine, on) => {
+test('idle or working, the effort arrows never give way, and running nudges keep Stop ahead of the saving (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   wire(on, { sent: [], nudges: [], store: new Map([['gaps', []]]), files: { '/home/.claude/routing.json': ROUTING }, read: 200_000, write: 0, ownClock: true })
   const clock = mock.clock(on, { now: 1_000 })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases', origin: { kind: 'composer' }, wait: false })
   await step($, 'medium')
-  // the widest band where only one of the two fits while working
-  let cols = 0
-  for (let w = 160; w >= 60 && !cols; w -= 1) {
-    const b = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: w } })
-    if ((await b.find({ key: 'router-arrow-up' })) && !(await b.find({ key: 'router-awake' }))) cols = w
-    await b.unmount()
+  // the arrows never give way, working or idle (owner ask 2026-12-10); running nudges' Stop takes the room next
+  const widths = async () => {
+    const out = { arrows: [] as Array<number>, awakeOnly: [] as Array<number> }
+    for (let w = 60; w <= 160; w += 4) {
+      const b = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: w } })
+      const arrows = !!(await b.find({ key: 'router-arrow-up' }))
+      if (!arrows) out.arrows.push(w)
+      if ((await b.find({ type: 'Text', text: /^saved / })) && !(await b.find({ key: 'router-awake' }))) out.awakeOnly.push(w)
+      await b.unmount()
+    }
+    return out
   }
-  expect(cols).toBeGreaterThan(0)
+  expect(await widths()).toEqual({ arrows: [], awakeOnly: [] })
   await clock.advance(6 * 60_000)
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: cols } })
-  expect(await band.find({ key: 'router-awake' })).toBeTruthy()
-  expect(await band.find({ key: 'router-arrow-up' })).toBeFalsy()
-  await band.unmount()
+  expect(await widths()).toEqual({ arrows: [], awakeOnly: [] })
 })
 
 test('a small chat shows its keep-awake switch, so it can be set ahead, but sends no nudge under 20K tokens (owner case 2026-12-09)', { timeoutMs: 20_000 }, async (engine, on) => {
@@ -3620,7 +3625,9 @@ test('the band effort arrows move this task one step at a time from the next req
   on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
-  expect(await band.find({ key: 'router-arrow-up' })).toBeFalsy() // nothing routed yet
+  // nothing routed yet: the arrows are there, grey, and say why on hover
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box')
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-up' }))).toContain('No effort yet')
   await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
   await step($, 'medium') // critique: high
   await band.press({ key: 'router-arrow-up' })
@@ -3630,9 +3637,9 @@ test('the band effort arrows move this task one step at a time from the next req
   for (let i = 0; i < 3; i++) await band.press({ key: 'router-arrow-down' })
   await step($, 'medium')
   expect(sent).toEqual(['high', 'xhigh', 'low'])
-  await band.press({ key: 'router-arrow-down' })
-  expect(toasts.at(-1)).toBe('Effort is already low')
-  expect((await band.find({ key: 'router-arrow-down' }))?.props.dimColor).toBe(true) // stays, dimmed: the row never shifts
+  // at the end the arrow stays, grey, takes no press, and says why on hover: the row never shifts
+  expect((await band.find({ key: 'router-arrow-down' }))?.type).toBe('Box')
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-down' }))).toContain('Already the lowest effort')
   said = 'same 0.95 critique 0.95'
   await $.prompt.submit({ text: 'and check the error handling there too' }) // the same task: the arrows hold
   await step($, 'medium')
@@ -3669,7 +3676,7 @@ test('the effort arrows show whenever the router is on: after an effort set in S
   await band.unmount()
 })
 
-test('one cache break after an effort change is noise and keeps auto effort; two of the last three turn it off, and the arrows stay, with the price (owner case 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+test('one cache break after an effort change is noise and keeps auto effort; two of the last three hold the effort that last ran for 20 steps, the arrows off with the reason (owner case 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const toasts: Array<string> = []
@@ -3691,13 +3698,15 @@ test('one cache break after an effort change is noise and keeps auto effort; two
   await band.press({ key: 'router-arrow-up' })
   o.read = 0; o.write = 100_000
   await step($, 'medium') // the second break of the last three changes
-  expect(toasts.filter(t => /broke the prompt cache twice; auto effort pauses in this chat for 20 steps/.test(t)).length).toBe(1)
+  expect(toasts.filter(t => /broke the prompt cache twice; the effort holds in this chat for 20 steps/.test(t)).length).toBe(1)
   expect(o.store.get('perMessage')).toBe(undefined) // nothing global: other chats keep auto effort
   expect(sent).toEqual(['high', 'xhigh', 'high', 'xhigh'])
-  // paused, the arrows stay: the next request runs at the picker's medium, and an arrow pins a step from it, with its cost
-  expect(await band.find({ key: 'router-arrow-down' })).toBeTruthy()
-  await band.press({ key: 'router-arrow-down' })
-  expect(toasts.at(-1)).toMatch(/^Effort low for this chat; here an effort change re-writes the cache once, about \$0\.[1-9]/)
+  // paused: the effort that last ran holds (no change, no second rewrite); the arrows stay, grey, the reason on hover
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('xhigh')
+  expect(await band.find({ type: 'Text', text: 'xhigh' })).toBeTruthy()
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-down' }))).toMatch(/Held 19 more steps: a change now rewrites the cache \(\$0\.[0-9]+\)/)
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box')
   await band.unmount()
 })
 
@@ -3733,10 +3742,62 @@ test('auto effort paused by cache breaks comes back by itself after 20 steps (ow
   }
   expect(sent.at(-1)).toBe('high') // the step that paused it ran as routed
   for (let i = 0; i < 19; i++) await step($, 'medium')
-  expect(sent.at(-1)).toBe('medium') // paused: the picker's effort
+  expect(sent.at(-1)).toBe('high') // paused: the effort that last ran, not the picker's medium (a change would rewrite the cache)
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box') // the arrows are off while it holds
   await step($, 'medium')
   await step($, 'medium')
   expect(sent.at(-1)).toBe('high') // back on auto: the task's class sets it again
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Button') // and the arrows work again
+  await band.unmount()
+})
+
+test('an effort pause ends with /clear: the new chat routes at once and its arrows work (review 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  const o = { sent, tokens: 5_000, haiku: 'critique 0.95', read: 100_000, write: 0, store: new Map<string, unknown>([['gaps', []]]), ownClock: true }
+  wire(on, o)
+  mock.clock(on, { now: 1_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium')
+  for (const dir of ['up', 'down']) { // two changes, both break the cache: the pause starts
+    await band.press({ key: `router-arrow-${dir}` })
+    o.read = 0; o.write = 100_000
+    await step($, 'medium')
+    o.read = 100_000; o.write = 0
+  }
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box')
+  await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
+  await $.prompt.submit({ text: 'now review the payments PR for missing checks' })
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('high') // auto effort again (paused, it would send the picker's medium): the old pause is gone
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Button')
+  await band.unmount()
+})
+
+test('arrows that cannot act stay grey with their reason on hover: an effort in your words, a quick turn on another model (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  let said = 'critique 0.95'
+  wire(on, { sent: [], tokens: 5_000, haiku: () => said, files: { '/home/.claude/routing.json': ROUTING } })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await $.ui.mount({ ...BAND_SITE, surface: 'desktop' })
+  await $.prompt.submit({ text: 'please review this PR for bugs, use low effort' })
+  await step($, 'medium')
+  const off = await band.find({ key: 'router-arrow-up' })
+  expect(off?.type).toBe('Box')
+  // the reason is a card drawn hidden, over the row, shown while the pointer is on the arrow: no text at rest
+  const card = off?.children?.find((c: any) => c?.props?.position === 'absolute')
+  expect([card?.props.display, card?.hover?.display ?? card?.props.hover?.display]).toEqual(['none', 'flex'])
+  expect(JSON.stringify(card)).toContain('Set by your prompt')
+  expect((await band.find({ key: 'router-aim-up' }))?.type).toBe('Button') // the model arrows still work
+  said = 'new 0.95 mechanical 0.95'
+  await $.prompt.submit({ text: 'Swap every variable called foo for bar in the utils module and the tests too' })
+  await step($, 'high') // a sure quick task: this turn runs on Haiku, the chat stays on Opus
+  expect(await band.find({ type: 'Text', text: 'Haiku' })).toBeTruthy()
+  expect(JSON.stringify(await band.find({ key: 'router-aim-up' }))).toContain('Last turn ran on Haiku; the chat is on Opus')
   await band.unmount()
 })
 
@@ -4036,6 +4097,12 @@ test("the step's effort: subagent, probe or auto effort, then the chat's pick, a
     [at({ pick: 'xhigh', asked: 'low' }), 'low', 'asked', ''],
     [at({ asked: 'max', nudge: true }), 'low', 'nudge', 'medium'],
     [at({ requested: undefined, asked: 'max', nudge: true }), undefined, 'as-is'],
+    // the effort pause (auto off, the last effort held): no change at all, so no cache rewrite (review 2026-12-10)
+    [at({ held: 'xhigh' }, { on: false }), 'xhigh', 'held', ''],
+    [at({ held: 'xhigh', nudge: true }, { on: false }), 'xhigh', 'nudge', ''], // a nudge keeps the held effort, not low
+    [at({ held: 'xhigh', pick: 'low' }, { on: false }), 'low', 'pick', ''], // your own pick still wins
+    [at({ held: 'xhigh', asked: 'max' }, { on: false }), 'max', 'asked', ''], // and so do your words
+    [at({ held: 'xhigh' }, { on: false, mine: true }), 'high', 'as-is', ''], // an effort you set in the app stays yours
   ]
   for (const [d, effort, why, target] of rows) expect([d.effort, d.why, d.autoTarget]).toEqual([effort, why, target])
 })

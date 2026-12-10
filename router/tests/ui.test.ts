@@ -8,14 +8,15 @@ import { type Node, LIMITS, cells, choiceIssues, contrast, wrapGapIssues, labelI
 const ROUTING = JSON.stringify({ main: { model: 'opus', effort: 'medium' }, classes: { mechanical: { model: 'haiku', effort: 'low' } } })
 const USAGE = { model: 'claude-opus-5-5', input_tokens: 4000, output_tokens: 800, cache_read_input_tokens: 90_000, cache_creation_input_tokens: 2000 }
 
-function wire(on: any, files: Record<string, string>) {
+// ctx: what the next step reads from the cache (the chat's size) and the clock, for tests that move them
+function wire(on: any, files: Record<string, string>, ctx = { read: USAGE.cache_read_input_tokens, now: 1_000 }) {
   const norm = (p: string) => p.replace(/\\/g, '/').replace(/^[A-Z]:/, '')
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
   on('session.id', () => ({ value: 'sess-1' }))
   on('session.surfaces', () => ({ value: ['desktop', 'terminal'] }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
-  on('clock.now', () => ({ value: 1_000 }))
+  on('clock.now', () => ({ value: ctx.now }))
   on('clock.after', () => ({ value: undefined }))
   on('ui.open', () => ({ value: { isPlaced: true } }))
   on('ui.status', () => ({ value: undefined }))
@@ -37,7 +38,7 @@ function wire(on: any, files: Record<string, string>) {
   on('model.complete', () => ({ value: { isAnswered: true, text: 'mechanical 0.95', usage: USAGE } }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200_000, tokens: 96_000 }, rateLimits: [] } }))
   on('turn.step', async function* (_: unknown, e: { turnId: string; index: number; model: string }) {
-    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { ...USAGE, model: e.model === 'haiku' ? 'claude-haiku-5-5' : USAGE.model } }
+    return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn', usage: { ...USAGE, cache_read_input_tokens: ctx.read, model: e.model === 'haiku' ? 'claude-haiku-5-5' : USAGE.model } }
   })
 }
 
@@ -176,8 +177,13 @@ test('the rules themselves: contrast, labels, numbers, cell widths, row budgets'
   const band: Node = { type: 'Box', props: { key: 'router-row', flexDirection: 'row', flexWrap: 'wrap', columnGap: 2 }, children: [{ type: 'Text', children: ['● Router'] }, { type: 'Box', props: { flexGrow: 1 } }, { type: 'Button', props: { plain: true, label: 'Stats' } }, { type: 'Button', props: { plain: true, label: 'Settings' } }] }
   expect(oneRowOverflow(band, 27, 'terminal')).toBe(0) // 8 + 5 + 8 + 3 gaps of 2 (the spacer has two) = 27
   expect(oneRowOverflow(band, 26, 'terminal')).toBe(1)
-  expect(oneRowOverflow(band, 40, 'desktop')).toBe(0) // 8 + 10 + 13 + 6 = 37
-  expect(oneRowOverflow(band, 30, 'desktop')).toBe(7)
+  expect(oneRowOverflow(band, 40, 'desktop')).toBe(0) // 8 + 8 + 11 + 6 = 33
+  expect(oneRowOverflow(band, 30, 'desktop')).toBe(3)
+  // a hover card (absolute, drawn hidden) takes no room and says nothing at rest: the engine lays it out of the flow
+  const card: Node = { type: 'Box', props: { key: 'k' }, children: [{ type: 'Text', children: ['‹'] }, { type: 'Box', props: { position: 'absolute', display: 'none', width: 40 }, children: [{ type: 'Text', children: ['Already the lowest effort'] }] }] }
+  const withCard: Node = { ...band, children: [...(band.children ?? []), card] }
+  expect(oneRowOverflow(withCard, 30, 'terminal')).toBe(oneRowOverflow({ ...band, children: [...(band.children ?? []), { type: 'Text', children: ['‹'] }] }, 30, 'terminal'))
+  expect(textOf(card)).toBe('‹')
   const grouped: Node = { type: 'Box', props: { key: 'router-row', flexDirection: 'row', flexWrap: 'wrap', columnGap: 2 }, children: [{ type: 'Box', props: { flexDirection: 'row', columnGap: 2 }, children: [{ type: 'Text', props: { wrap: 'truncate-end' }, children: ['● Haiku low (auto)'] }] }, { type: 'Box', props: { flexDirection: 'row', columnGap: 2, flexGrow: 1 }, children: [{ type: 'Button', props: { plain: true, label: 'Stats' } }] }] }
   expect(oneRowOverflow(grouped, 25, 'terminal')).toBe(0) // the model in full (18) + 2 + 5: nested truncating text counts whole
   expect(oneRowOverflow(grouped, 24, 'terminal')).toBe(1)
@@ -199,4 +205,292 @@ test('the rules themselves: contrast, labels, numbers, cell widths, row budgets'
   const wrapping: Node ={ type: 'Box', props: { flexDirection: 'row', flexWrap: 'wrap' }, children: [{ type: 'Button', props: { label: 'Make 96K my default for every chat' } }] }
   expect(overfullRows(wrapping, 40)).toEqual([]) // 34 + 4 cells: fits on its own line
   expect(overfullRows(wrapping, 37)).toHaveLength(1)
+})
+
+// ---- the band's parts, by state and width ----
+// Which parts the row shows, in the order they are drawn, by state and width. Who stays when room is short is the rank
+// of the bandFit list in hooks/register.tsx; a part missing from a cell shows where it ranks. Owner picks woven into it:
+// the arrows never give way, grey where they can't act (2026-12-10); the model arrows come right after the effort arrows
+// and fold only where they alone don't fit; running nudges keep their Stop next (2026-11-29); then the saving, then the
+// keep-awake switch, also in a small chat (2026-12-09); Stop router gives way before Stop nudges (2026-11-29).
+// The fit is greedy (bandFit): a narrow part of a lower rank (Board) may fit where a wider one above it (Stop router) does not.
+const BAND_ROUTING = JSON.stringify({ main: { model: 'opus', effort: 'medium' }, classes: { mechanical: { model: 'haiku', effort: 'low' }, 'rare-hard': { model: 'fable', effort: 'medium', floor: true } } })
+const PART_KEYS: Array<[string, string]> = [['router-now', 'lead'], ['router-aim-down', 'model'], ['router-arrow-down', 'effort'], ['router-chat-undo', 'undo'], ['router-update-tip', 'update'], ['router-switches', 'switches'], ['router-board', 'board'], ['router-stats', 'stats'], ['router-settings', 'settings'], ['router-switch', 'tip-switch'], ['router-hide', 'tip-dismiss']]
+// the parts a drawn band holds, in drawing order; the spend and the cache hit are texts with no key, the cache says its words
+function partsOf(tree: Node): string {
+  const out: Array<string> = []
+  walk(tree, n => {
+    const named = PART_KEYS.find(([k]) => k === n.props?.key)
+    const text = textOf(n)
+    if (n.type === 'Button' && (n.props?.key === 'router-power' || n.props?.key === 'router-awake')) out.push(String(n.props.label).toLowerCase().replace(' ', '-')) // the label is the state: stop-nudges or keep-awake, stop-router or start-router
+    else if (n.props?.key === 'router-cache') out.push(text === 'Cache' ? 'cache' : text.startsWith('Cache expired') ? 'cache:expired' : /^Cache ·/.test(text) ? 'cache:min' : 'cache:size+min')
+    else if (named) out.push(named[1])
+    else if (n.type === 'Text' && /^(saved \$|\$[\d.]+ extra$)/.test(text)) out.push('spend')
+    else if (n.type === 'Text' && /^hit \d/.test(text)) out.push('hit')
+  })
+  return out.join(' ')
+}
+
+const BAND_WIDTHS = [40, 60, 80, 100, 120, 160] // cells: the four of WIDTHS, a band where the ranks show, and a very wide one
+// Each state's cells are the parts at BAND_WIDTHS, terminal then desktop (its buttons are wider, so less fits). The states
+// build on each other, in this order, in one chat.
+type BandCase = { state: string; setup: ($: any, press: (key: string) => Promise<void>, ctx: { read: number; now: number }) => Promise<void>; at: Record<(typeof SURFACES)[number], Array<string | undefined>> }
+const MECHANICAL = 'Swap every variable called foo for bar in the utils module and the tests too'
+const TIP_PROMPT = 'Plan the migration of the whole billing service to the new ledger' // a "rare-hard" task: Fable fits it better
+const answered = async ($: any, text: string, id: string) => {
+  await $.prompt.submit({ text })
+  for await (const _ of $.turn.step({ turnId: id, index: 0, model: 'claude-opus-5-5', effort: 'high', messageCount: 1 })) { /* drain */ }
+}
+const BAND_CASES: Array<BandCase> = [
+  {
+    state: 'new chat',
+    setup: async () => {},
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort spend cache stop-nudges stats settings', // 80
+        'lead model effort spend cache stop-router stop-nudges board stats settings', // 100
+        'lead model effort spend cache stop-router stop-nudges board stats settings', // 120
+        'lead model effort spend cache stop-router stop-nudges board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort spend cache board stats settings', // 100
+        'lead model effort spend cache stop-router stop-nudges stats settings', // 120
+        'lead model effort spend cache stop-router stop-nudges board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'small chat, keep awake on',
+    setup: async $ => { await answered($, MECHANICAL, 't1') },
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort spend cache board stats settings', // 80
+        'lead model effort spend cache stop-router stop-nudges stats settings', // 100
+        'lead model effort spend cache:min stop-router stop-nudges board stats settings', // 120
+        'lead model effort spend hit cache:size+min stop-router stop-nudges board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort spend cache board stats settings', // 100
+        'lead model effort spend cache stop-nudges board stats settings', // 120
+        'lead model effort spend cache:size+min stop-router stop-nudges board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'small chat, keep awake off',
+    setup: async (_, press) => { await press('router-awake') },
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort spend cache keep-awake stats settings', // 80
+        'lead model effort spend cache stop-router keep-awake board stats settings', // 100
+        'lead model effort spend cache:size+min stop-router keep-awake board stats settings', // 120
+        'lead model effort spend hit cache:size+min stop-router keep-awake board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort spend cache board stats settings', // 100
+        'lead model effort spend cache keep-awake board stats settings', // 120
+        'lead model effort spend cache:size+min stop-router keep-awake board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'big chat, nudges running',
+    setup: async ($, press, ctx) => { await press('router-awake'); ctx.read = 90_000; await answered($, MECHANICAL, 't2') },
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort cache stop-router stop-nudges stats settings', // 80
+        'lead model effort spend cache stop-router stop-nudges stats settings', // 100
+        'lead model effort spend cache:min stop-router stop-nudges board stats settings', // 120
+        'lead model effort spend hit cache:size+min stop-router stop-nudges board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort cache stop-nudges stats settings', // 100
+        'lead model effort spend cache stop-nudges board stats settings', // 120
+        'lead model effort spend cache:size+min stop-router stop-nudges board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'big chat, keep awake off',
+    setup: async (_, press) => { await press('router-awake') },
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort spend cache keep-awake stats settings', // 80
+        'lead model effort spend cache stop-router keep-awake board stats settings', // 100
+        'lead model effort spend cache:size+min stop-router keep-awake board stats settings', // 120
+        'lead model effort spend hit cache:size+min stop-router keep-awake board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort spend cache board stats settings', // 100
+        'lead model effort spend cache keep-awake board stats settings', // 120
+        'lead model effort spend cache:size+min stop-router keep-awake board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'model tip showing',
+    setup: async ($, press) => { await press('router-awake'); await $.prompt.submit({ text: TIP_PROMPT }) },
+    at: {
+      terminal: [
+        'lead effort cache stats settings tip-switch tip-dismiss', // 40
+        'lead model effort cache board stats settings tip-switch tip-dismiss', // 60
+        'lead model effort cache stop-router stop-nudges stats settings tip-switch tip-dismiss', // 80
+        'lead model effort spend cache stop-router stop-nudges stats settings tip-switch tip-dismiss', // 100
+        'lead model effort spend cache:min stop-router stop-nudges board stats settings tip-switch tip-dismiss', // 120
+        'lead model effort spend hit cache:size+min stop-router stop-nudges board stats settings tip-switch tip-dismiss', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings tip-switch tip-dismiss', // 40
+        'lead effort cache stats settings tip-switch tip-dismiss', // 60
+        'lead model effort cache stats settings tip-switch tip-dismiss', // 80
+        'lead model effort cache stop-nudges stats settings tip-switch tip-dismiss', // 100
+        'lead model effort spend cache stop-nudges board stats settings tip-switch tip-dismiss', // 120
+        'lead model effort spend cache:size+min stop-router stop-nudges board stats settings tip-switch tip-dismiss', // 160
+      ],
+    },
+  },
+  {
+    state: 'Switches on (Training)',
+    setup: async (_, press) => { await press('router-hide'); await press('router-settings'); await press('router-f-labels-on') },
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort cache stop-router stop-nudges stats settings', // 80
+        'lead model effort spend cache stop-router stop-nudges stats settings', // 100
+        'lead model effort spend cache stop-router stop-nudges switches board stats settings', // 120
+        'lead model effort spend hit cache:size+min stop-router stop-nudges switches board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort cache stop-nudges stats settings', // 100
+        'lead model effort spend cache stop-nudges board stats settings', // 120
+        'lead model effort spend hit cache stop-router stop-nudges switches board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'idle 6 minutes, nudges running',
+    setup: async (_, __, ctx) => { ctx.now += 6 * 60_000 },
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort cache stop-router stop-nudges stats settings', // 80
+        'lead model effort spend cache stop-router stop-nudges stats settings', // 100
+        'lead model effort spend cache stop-router stop-nudges switches board stats settings', // 120
+        'lead model effort spend hit cache:size+min stop-router stop-nudges switches board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort cache stop-nudges stats settings', // 100
+        'lead model effort spend cache stop-nudges board stats settings', // 120
+        'lead model effort spend hit cache stop-router stop-nudges switches board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'idle 6 minutes, keep awake off',
+    setup: async (_, press) => { await press('router-awake') },
+    at: {
+      terminal: [
+        'lead effort cache stats settings', // 40
+        'lead model effort cache board stats settings', // 60
+        'lead model effort spend cache keep-awake stats settings', // 80
+        'lead model effort spend cache stop-router keep-awake board stats settings', // 100
+        'lead model effort spend cache stop-router keep-awake switches board stats settings', // 120
+        'lead model effort spend hit cache:size+min stop-router keep-awake switches board stats settings', // 160
+      ],
+      desktop: [
+        'lead effort cache stats settings', // 40
+        'lead effort cache stats settings', // 60
+        'lead model effort cache stats settings', // 80
+        'lead model effort spend cache board stats settings', // 100
+        'lead model effort spend cache keep-awake board stats settings', // 120
+        'lead model effort spend cache:min stop-router keep-awake switches board stats settings', // 160
+      ],
+    },
+  },
+  {
+    state: 'router stopped for this chat',
+    setup: async (_, press) => { await press('router-awake'); await press('router-power') },
+    at: {
+      terminal: [
+        'lead cache stats settings', // 40
+        'lead cache board stats settings', // 60
+        'lead cache start-router board stats settings', // 80
+        'lead cache start-router switches board stats settings', // 100
+        'lead cache start-router switches board stats settings', // 120
+        'lead cache start-router switches board stats settings', // 160
+      ],
+      desktop: [
+        'lead cache stats settings', // 40
+        'lead cache stats settings', // 60
+        'lead cache start-router stats settings', // 80
+        'lead cache start-router board stats settings', // 100
+        'lead cache start-router switches board stats settings', // 120
+        'lead cache start-router switches board stats settings', // 160
+      ],
+    },
+  },
+]
+
+test('the band shows these parts, in this order, at each width, by state (owner picks 2026-11-29 to 2026-12-10)', { timeoutMs: 120_000 }, async (engine, on) => {
+  const $ = engine as any
+  const ctx = { read: 2_000, now: 1_000 } // a small chat first: 4K input, 2K read and 2K written
+  wire(on, { '/home/.claude/routing.json': BAND_ROUTING }, ctx)
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const site = (surface: string, w: number) => ({ plugin: 'router', component: 'AbovePrompt', surface, props: { hasSurvey: false, isWorking: false, maxRows: 12, bodyColumns: w, scroll: { offset: 0, bodyRows: 12 }, view: {} } })
+  // a button pressed where it is drawn (the band, else the Router panel), on a wide band where every part shows
+  const press = async (key: string) => {
+    const band = await $.ui.mount(site('desktop', 200))
+    const panel = await $.ui.mount({ plugin: 'router', component: 'Pane', requestId: 'router-panel', surface: 'desktop', props: { title: 'Router', isFocused: true, bodyColumns: 80, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} } })
+    await ((await band.find({ key })) ? band : panel).press({ key })
+    await band.unmount()
+    await panel.unmount()
+  }
+  const differ: Array<string> = []
+  for (const c of BAND_CASES) {
+    await c.setup($, press, ctx)
+    for (const surface of SURFACES) {
+      for (const [i, w] of BAND_WIDTHS.entries()) {
+        const want = c.at[surface][i]
+        if (want === undefined) continue
+        const band = await $.ui.mount(site(surface, w))
+        const parts = partsOf(await band.drawn())
+        await band.unmount()
+        if (parts !== want) differ.push(`${c.state} · ${surface} ${w}: ${parts}  (want ${want})`)
+      }
+    }
+  }
+  expect(differ).toEqual([])
 })

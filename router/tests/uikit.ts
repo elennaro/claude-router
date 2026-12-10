@@ -94,7 +94,10 @@ export function numberIssues(text: string): Array<string> {
 
 // ---- trees drawn by the engine (ui.mount(...).drawn()) ----
 export type Node = { type: string; props?: Record<string, unknown>; children?: Array<Node | string> }
-export const textOf = (n: Node | string): string => (typeof n === 'string' ? n : n.type === 'Button' && typeof n.props?.label === 'string' ? n.props.label : (n.children ?? []).map(textOf).join(''))
+// What the surface draws at rest: a Box drawn display "none" (a hover card) is not there until the pointer reveals it.
+export const textOf = (n: Node | string): string => (typeof n === 'string' ? n : n.props?.display === 'none' ? '' : n.type === 'Button' && typeof n.props?.label === 'string' ? n.props.label : (n.children ?? []).map(textOf).join(''))
+// An absolutely placed Box leaves the flow (the engine's Box docs): it takes no room and no gap among its siblings.
+const inFlow = (c: Node | string) => typeof c === 'string' || c.props?.position !== 'absolute'
 export function walk(n: Node | string, fn: (n: Node) => void): void {
   if (typeof n === 'string') return
   fn(n)
@@ -103,20 +106,23 @@ export function walk(n: Node | string, fn: (n: Node) => void): void {
 // Cells a child needs at the least: a truncating text can shrink to its first cell plus "…" (we allow 6), a spacer
 // nothing, anything else its full text. The terminal draws a plain Button as its label alone and any other as
 // "[ label ]" (the engine's ButtonProps docs); a desktop draws native buttons with padding.
-// Desktop numbers measured on an owner screenshot (2026-11-27, the band at ~940 px): text ~9.75 px a cell, button text
-// ~10.4 px a character (x1.1), and about 4 cells of padding per plain button.
-export const DESK = { text: 1.1, pad: 4 }
+// Desktop numbers measured on owner screenshots: text ~9.75 px a cell, button text ~10.4 px a character (x1.1)
+// (2026-11-27); a plain button's padding ~11 px, about 1 cell, between "Cache" and "Keep awake" at ~925 px (2026-12-10:
+// the 4 cells measured before left a band with ~20 free cells looking full). 2 keeps a cell of slack. view.ts bandFit
+// counts the same.
+export const DESK = { text: 1.1, pad: 2 }
 // full: a truncating text counts whole (a cut model name or saving is a fault too, not room), and a wrapping row as
 // one line: what a row that must stay one line needs.
 export function minCells(n: Node | string, surface = 'terminal', full = false): number {
   if (typeof n === 'string') return cells(n)
+  if (!inFlow(n)) return 0
   if (n.props?.flexGrow && n.type === 'Box' && !(n.children ?? []).length) return 0 // an empty spacer; its gaps still count
   if (n.type === 'Button') return surface === 'desktop' ? Math.ceil(cells(textOf(n)) * DESK.text) + DESK.pad + (n.props?.plain ? 0 : 2) : cells(textOf(n)) + (n.props?.plain ? 0 : 4)
   if (n.props?.wrap === 'truncate-end') return full ? cells(textOf(n)) : Math.min(6, cells(textOf(n)))
   if (n.props?.wrap === 'wrap') return Math.min(12, cells(textOf(n)))
   if (n.type === 'Box' && n.props?.flexDirection !== 'row') return Math.max(0, ...(n.children ?? []).map(c => minCells(c, surface, full)))
   if (n.type === 'Box' && n.props?.flexWrap === 'wrap' && !full) return Math.max(0, ...(n.children ?? []).map(c => minCells(c, surface)))
-  const kids = n.children ?? []
+  const kids = (n.children ?? []).filter(inFlow)
   const gap = Number(n.props?.gap ?? n.props?.columnGap ?? 0)
   // the engine lays a gap between every two children, an empty spacer's too (owner case 2026-11-27: the spacer's
   // uncounted gap pushed "Settings" onto a line of its own at 60 cells)
@@ -198,7 +204,7 @@ export function overfullRows(tree: Node, width: number, surface = 'terminal'): A
       if (need > inner) out.push(`${String(n.props.key ?? 'row')}: needs ${need} cells, has ${inner} (${textOf(n).slice(0, 60)})`)
     }
     // children of a row share it; a label column's fixed width is taken off what its siblings get
-    const fixed = n.props?.flexDirection === 'row' ? (n.children ?? []).reduce((a: number, c) => a + (typeof c !== 'string' && typeof c.props?.width === 'number' ? c.props.width + Number(n.props?.gap ?? 0) : 0), 0) : 0
+    const fixed = n.props?.flexDirection === 'row' ? (n.children ?? []).filter(inFlow).reduce((a: number, c) => a + (typeof c !== 'string' && typeof c.props?.width === 'number' ? c.props.width + Number(n.props?.gap ?? 0) : 0), 0) : 0
     for (const c of n.children ?? []) visit(c, typeof c !== 'string' && typeof c.props?.width === 'number' ? inner : inner - fixed)
   }
   visit(tree, width)

@@ -44,6 +44,7 @@ export type EffortIn = {
   pick?: string | null // the chat's own effort pick
   asked?: string // an effort named in the prompt
   nudge: boolean // the router's keep-awake nudge, where the effort can change per message
+  held?: string // while auto effort pauses: the effort that last ran, since a change would rewrite the cache
 }
 // -> effort to send, why (for the ledger) and autoTarget: the effort auto effort aims at, '' when it does not route
 export function decideEffort(i: EffortIn): { effort?: string; why: EffortWhy; autoTarget?: string } {
@@ -61,10 +62,11 @@ export function decideEffort(i: EffortIn): { effort?: string; why: EffortWhy; au
     const routes = a.on && !a.mine && !i.aside && !!target && !i.pick
     autoTarget = routes ? target : ''
     if (routes) { effort = shiftEffort(target, a.adjust); why = a.adjust ? 'adjust' : raiseSteps(a.unhappy) > 0 ? 'unhappy' : 'class' }
+    else if (i.held && !a.mine && !i.aside && !i.pick) { effort = i.held; why = 'held' }
   }
   if (i.pick && !i.aside) { effort = i.pick; why = 'pick' }
   if (i.asked) { effort = i.asked; why = 'asked' }
-  // the lowest effort: the cache stays, the reply is one word
-  if (i.nudge) { effort = 'low'; why = 'nudge' }
+  // the lowest effort: the cache stays, the reply is one word; during a pause the effort must not change at all
+  if (i.nudge) { effort = i.held || 'low'; why = 'nudge' }
   return { effort, why, autoTarget }
 }
