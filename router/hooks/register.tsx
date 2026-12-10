@@ -1948,7 +1948,8 @@ export const register: Register = on => {
     const power = f.v.isOn ? 'Stop router' : 'Start router'
     // the effort the next request runs at: the router's pick with the arrows applied, else this chat's own or the picker's
     // (the arrows then pin it for the chat); '' with the router off or before the first step
-    const shownEffort = !f.v.isOn ? '' : s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ownEffort(s, picked)
+    // an effort named in the prompt wins over all of these, so it is what shows (settings table 2026-12-10)
+    const shownEffort = !f.v.isOn ? '' : s.ask?.effort ?? (s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ownEffort(s, picked))
     const arrowsPart: BandPart = { key: 'arrows', forms: shownEffort ? ['‹‹‹‹'] : [], button: true }
     const awakePart: BandPart = { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true }
     const lead = f.v.isOn ? `● ${f.now}` : `● Router off ${f.where}`

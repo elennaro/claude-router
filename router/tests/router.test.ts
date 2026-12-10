@@ -3789,3 +3789,62 @@ test('Board: keep-awake rows add up as their own line, never as a subagent type'
   expect([whoWords({ who: 'awake', cls: 'default' }), whoWords({ who: 'main', cls: 'code' }), whoWords({ who: 'Explore', cls: '-' })]).toEqual(['keep awake', 'code', 'Explore'])
   expect(boardHtml([b!], [], 's', 'Opus', 'now', 'then')).toContain("$('awake').textContent")
 })
+
+// ---- Settings tables: each setting's every input x every event, the value the router acts on and the button it shows ----
+
+for (const everywhere of [true, false]) {
+  for (const own of [null, true, false]) {
+    const isOn = own ?? everywhere
+    const name = `keep awake table: Everywhere ${everywhere ? 'on' : 'off'}, this chat ${own === null ? 'unset' : own ? 'on' : 'off'} -> ${isOn ? 'on' : 'off'}, kept through resume and compaction; /clear follows Everywhere`
+    test(name, { timeoutMs: 20_000 }, async (engine, on) => {
+      const $ = engine as any
+      const now = 10_000_000
+      const nudges: Array<{ text: string }> = []
+      const last = { at: now - 10 * 60_000, since: now - 10 * 60_000, ctx: 200_000, model: 'opus' }
+      const store = new Map<string, unknown>([['gaps', []], ['features', { awake: everywhere }], ['chat:sess-1', { awake: own, last }]])
+      wire(on, { sent: [], nudges, store, files: {}, read: 200_000, write: 0, ownClock: true })
+      on('ui.toast', () => ({ value: undefined }))
+      on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }] }))
+      const clock = mock.clock(on, { now })
+      await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true }) // a resumed chat
+      const band = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 140 } })
+      const label = async () => (await band.find({ key: 'router-awake' }))?.props.label
+      expect(await label()).toBe(isOn ? 'Stop nudges' : 'Keep awake')
+      await clock.advance(40 * 60_000) // 50 minutes after the last step
+      expect(nudges.length).toBe(isOn ? 1 : 0)
+      await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'summary', toolUses: [] }] })
+      expect(await label()).toBe(isOn ? 'Stop nudges' : 'Keep awake')
+      await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } }) // a new chat
+      expect(await label()).toBe(everywhere ? 'Stop nudges' : 'Keep awake')
+      await band.unmount()
+    })
+  }
+}
+
+// Effort, by precedence: words in the prompt > this chat's pick > the picker moved by you > auto (the task's class).
+// Each row: what is set, then the effort the next request runs at and the effort the band shows between its arrows.
+const REVIEW = 'please review this PR for bugs and missing edge cases'
+const EFFORT_TABLE: Array<{ name: string; store?: Array<[string, unknown]>; run: ($: any, band: any) => Promise<void>; sent: string; shown: string }> = [
+  { name: 'auto: the class sets it', run: async $ => { await $.prompt.submit({ text: REVIEW }); await step($, 'medium') }, sent: 'high', shown: 'high' },
+  { name: "this chat's pick beats auto", run: async ($, band) => { await band.press({ key: 'router-settings' }); await band.press({ key: 'router-effort-medium' }); await $.prompt.submit({ text: REVIEW }); await step($, 'medium') }, sent: 'medium', shown: 'medium' },
+  { name: 'the picker moved by you beats auto', run: async $ => { await $.prompt.submit({ text: REVIEW }); await step($, 'medium'); await step($, 'low') }, sent: 'low', shown: 'low' },
+  { name: "words in the prompt beat this chat's pick", run: async ($, band) => { await band.press({ key: 'router-settings' }); await band.press({ key: 'router-effort-medium' }); await $.prompt.submit({ text: `${REVIEW}, use low effort` }); await step($, 'medium') }, sent: 'low', shown: 'low' },
+  { name: "a resumed chat keeps its pick", store: [['chat:sess-1', { effort: 'xhigh' }]], run: async $ => { await $.prompt.submit({ text: REVIEW }); await step($, 'medium') }, sent: 'xhigh', shown: 'xhigh' },
+  { name: 'auto keeps routing after a compaction', run: async $ => { await $.prompt.submit({ text: REVIEW }); await step($, 'medium'); await $.session.compact({ trigger: 'manual', messages: [{ role: 'user', text: 'summary', toolUses: [] }] }); await step($, 'medium') }, sent: 'high', shown: 'high' },
+]
+for (const row of EFFORT_TABLE) {
+  test(`effort table: ${row.name} -> runs ${row.sent}, the band shows ${row.shown}`, { timeoutMs: 20_000 }, async (engine, on) => {
+    const $ = engine as any
+    const sent: Array<unknown> = []
+    wire(on, { sent, tokens: 5_000, haiku: 'critique 0.95', store: new Map<string, unknown>(row.store ?? []) })
+    on('ui.toast', () => ({ value: undefined }))
+    on('session.compact', () => ({ messages: [{ role: 'user', text: 'summary', toolUses: [] }] }))
+    await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+    const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+    await row.run($, band)
+    expect(sent.at(-1)).toBe(row.sent)
+    expect(await band.find({ type: 'Text', text: row.shown })).toBeTruthy()
+    expect(await band.find({ key: 'router-arrow-up' })).toBeTruthy()
+    await band.unmount()
+  })
+}
