@@ -106,6 +106,12 @@ Newest at the bottom. Each entry: what we did, what happened, what we learned. N
     answers a few narrow questions about difficulty, and a table maps the answers to a model and an effort. Lesson:
     survey how others solve the problem before building, and before training count how many rows look like the
     prompts the model will see. (`research-routers.md`)
+26. **A safety switch that trusted one sample.** Auto effort turned itself off for the rest of a session after one
+    request found no cache right after an effort change, and the band's effort arrows went with it. Counted over ten
+    days of transcripts, effort changes kept the cache 336 times of 341, while the cache broke on its own about once
+    in 200 requests with no change at all. The one break was noise, and it cost the owner the effort control. Now the
+    switch needs 2 of the last 3 changes to break, and the arrows stay either way. Lesson: before a guard acts on an
+    event, count how often that event happens without the cause it blames.
 
 ## Right moves
 
