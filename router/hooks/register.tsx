@@ -150,6 +150,8 @@ type State = {
   ownSwitch?: string // the family our own /model is moving to: its model-switch event is ours, not the person's
   answered?: number // the chat's answered turns: a long chat compacts before a model switch
   effortMine?: boolean // the person changed the picker's effort in this chat: it stays theirs
+  effortBreaks?: Array<boolean> // the last three effort changes on one model: did each break the prompt cache
+  askedEffort?: string // the app picker's effort on the main chat's last step (in memory: the next step tells it again)
   adjust?: number // the band's effort arrows: steps from the router's pick, for this task (a new task starts at 0)
   autoTarget?: string // the effort the router picked at the last main step, before the arrows ('' when it did not route it)
   adjustRow?: { id: string; turn: number } // this prompt's training row for the arrows, so more presses change one row
@@ -851,7 +853,7 @@ async function pickModel($: EngineInterface, s: State, v: string) {
 // prompt's row says the router's effort was wrong and which way, for the classifier to learn from.
 async function adjustEffort($: EngineInterface, s: State, dir: 1 | -1) {
   const pick = s.autoTarget
-  if (!pick) return
+  if (!pick) return pinEffort($, s, dir)
   const now = shiftEffort(pick, s.adjust ?? 0)
   if (shiftEffort(pick, (s.adjust ?? 0) + dir) === now) return void $.ui.toast(`Effort is already ${now}`)
   s.adjust = (s.adjust ?? 0) + dir
@@ -867,6 +869,21 @@ async function adjustEffort($: EngineInterface, s: State, dir: 1 | -1) {
     later($, s, [switchRow(at.day, s.session, { id: s.adjustRow.id, at: at.now, who: 'main', kind: 'adjust', fromModel: model, fromEffort: pick, toModel: model, toEffort: to, cls: s.lastClass ?? 'default', why, undoUsd: 0, label: null }, s.promptText || null)])
   }
   later($, s, [adjustRow(s.adjustRow.id, to, why, at.now)])
+}
+// The effort the band shows when the router does not set it: this chat's own pick, else the app picker's.
+const ownEffort = (s: State, c: ChatModel) => c.effort ?? s.askedEffort ?? ''
+// The router does not set the effort (auto effort off after an effort change broke the cache, or an effort of yours):
+// an arrow sets this chat's effort a step from the one running, and says what the cache rewrite costs where an effort
+// change breaks the cache (owner ask 2026-12-10: arrows always, with the price).
+async function pinEffort($: EngineInterface, s: State, dir: 1 | -1) {
+  const now = ownEffort(s, await read($, chat))
+  if (!now) return void $.ui.toast('The effort shows after the first answer')
+  const to = shiftEffort(now, dir)
+  if (to === now) return void $.ui.toast(`Effort is already ${now}`)
+  await setChatEffort($, s, to)
+  const breaksCache = (await read($, view)).perMessage === 'unsupported'
+  const price = money(rebuildUsd(s.prev.model || s.cfg.main.model, s.lastContext))
+  $.ui.toast(breaksCache ? `Effort ${to} for this chat; here an effort change re-writes the cache once, about ${price}` : `Effort ${to} for this chat`)
 }
 
 // Settings > This chat > Move (owner ask 2026-11-28): one model step lower or higher (Haiku, Sonnet, Opus, Fable), now or
@@ -1302,13 +1319,19 @@ async function setChatEffort($: EngineInterface, s: State, effort: string | null
 }
 
 // Only two steps on the same model, with no compaction or /clear between them (both reset prev), say anything about effort.
+// The cache also breaks now and then with no effort change (about 1 request in 200 in the owner's transcripts, 2026-12-10;
+// effort changes kept it 336 times of 341), so auto effort goes off only when 2 of the last 3 changes broke it.
+const BREAKS_OFF = 2
 async function guardCache($: EngineInterface, s: State, sent: string, read0: number, now: number, model: string) {
   if (s.prev.effort && s.prev.model === family(model) && sent !== s.prev.effort) {
-    if (isCacheBreak(s.prev.read, read0, now - s.prev.at)) {
+    const broke = isCacheBreak(s.prev.read, read0, now - s.prev.at)
+    s.effortBreaks = [...(s.effortBreaks ?? []), broke].slice(-3)
+    if (broke && s.effortBreaks.filter(Boolean).length >= BREAKS_OFF) {
       await $.store.set('perMessage', 'unsupported')
       await update($, view, (v): RouterView => ({ ...v, perMessage: 'unsupported' }))
+      s.autoTarget = '' // the router no longer sets the effort: from now on the arrows pin the chat's own
       $.ui.toast('An effort change broke the prompt cache; auto effort is off (/route effort retest to measure again)')
-    } else if (s.prev.read > 20000 && ++s.cleanChanges >= 2) {
+    } else if (!broke && s.prev.read > 20000 && ++s.cleanChanges >= 2) {
       await $.store.set('perMessage', 'ok')
       await update($, view, (v): RouterView => ({ ...v, perMessage: 'ok' }))
     }
@@ -1725,6 +1748,7 @@ export const register: Register = on => {
         why = 'probe'
       } else {
         const v = await read($, view)
+        s.askedEffort = String(e.effort)
         if (!s.baseEffort) {
           s.baseEffort = String(e.effort)
           await update($, view, (x): RouterView => ({ ...x, pickerEffort: s.baseEffort }))
@@ -1912,8 +1936,9 @@ export const register: Register = on => {
     const idle = !s.openTurn && s.prev.at > 0 && f.at - s.prev.at >= IDLE_AWAKE_MS
     // the whole router on or off for this chat in one press (owner ask 2026-11-28): Settings > This chat > Routing, kept per chat
     const power = f.v.isOn ? 'Stop router' : 'Start router'
-    // the effort the next request runs at, with the arrows applied; '' when the router does not set it (off, your own effort)
-    const shownEffort = f.v.isOn && s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ''
+    // the effort the next request runs at: the router's pick with the arrows applied, else this chat's own or the picker's
+    // (the arrows then pin it for the chat); '' with the router off or before the first step
+    const shownEffort = !f.v.isOn ? '' : s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ownEffort(s, picked)
     const arrowsPart: BandPart = { key: 'arrows', forms: shownEffort ? ['‹‹‹‹'] : [], button: true }
     const awakePart: BandPart = { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true }
     const lead = f.v.isOn ? `● ${f.now}` : `● Router off ${f.where}`

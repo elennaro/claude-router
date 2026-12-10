@@ -3530,10 +3530,12 @@ test('the band effort arrows move this task one step at a time from the next req
   await band.unmount()
 })
 
-test('the effort arrows show only where the router sets the effort: not when off, not after you set it in Settings (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
+test('the effort arrows show whenever the router is on: after an effort set in Settings they move that effort for the chat; off hides them (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
-  wire(on, { sent: [], tokens: 5_000, haiku: 'critique 0.95' })
-  on('ui.toast', () => ({ value: undefined }))
+  const sent: Array<unknown> = []
+  const toasts: Array<string> = []
+  wire(on, { sent, tokens: 5_000, haiku: 'critique 0.95' })
+  on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
   await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
@@ -3545,7 +3547,43 @@ test('the effort arrows show only where the router sets the effort: not when off
   await band.press({ key: 'router-settings' })
   await band.press({ key: 'router-effort-high' }) // a fixed effort for the chat: yours, not auto
   await step($, 'medium')
-  expect(await band.find({ key: 'router-arrow-up' })).toBeFalsy()
+  expect(await band.find({ type: 'Text', text: 'high' })).toBeTruthy()
+  await band.press({ key: 'router-arrow-up' })
+  expect(toasts.at(-1)).toBe('Effort xhigh for this chat')
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('xhigh')
+  await band.unmount()
+})
+
+test('one cache break after an effort change is noise and keeps auto effort; two of the last three turn it off, and the arrows stay, with the price (owner case 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  const toasts: Array<string> = []
+  const o = { sent, tokens: 5_000, haiku: 'critique 0.95', read: 100_000, write: 0, store: new Map<string, unknown>([['gaps', []]]), ownClock: true }
+  wire(on, o)
+  mock.clock(on, { now: 1_000 }) // time stands still: no keep-awake nudge runs between these steps
+  on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium') // high
+  await band.press({ key: 'router-arrow-up' })
+  o.read = 0; o.write = 100_000 // the change to xhigh: this request found no cache and wrote it all again
+  await step($, 'medium')
+  expect(toasts.filter(t => /broke the prompt cache/.test(t))).toEqual([])
+  o.read = 100_000; o.write = 0
+  await band.press({ key: 'router-arrow-down' })
+  await step($, 'medium') // back to high, cache read: clean
+  await band.press({ key: 'router-arrow-up' })
+  o.read = 0; o.write = 100_000
+  await step($, 'medium') // the second break of the last three changes
+  expect(toasts.filter(t => /broke the prompt cache/.test(t)).length).toBe(1)
+  expect(o.store.get('perMessage')).toBe('unsupported')
+  expect(sent).toEqual(['high', 'xhigh', 'high', 'xhigh'])
+  // auto effort is off, the arrows are not: the next request runs at the picker's medium, and an arrow pins a step from it, with its cost
+  expect(await band.find({ key: 'router-arrow-down' })).toBeTruthy()
+  await band.press({ key: 'router-arrow-down' })
+  expect(toasts.at(-1)).toMatch(/^Effort low for this chat; here an effort change re-writes the cache once, about \$0\.[1-9]/)
   await band.unmount()
 })
 
