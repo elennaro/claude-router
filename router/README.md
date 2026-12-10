@@ -28,6 +28,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.30** Model arrows in the band (`● ‹ Opus › ‹ medium ›`) on bands wide enough for them: each press aims one model lower or higher (Haiku, Sonnet, Opus, Fable), and a row under the band says what the switch costs, with **Switch to …** and **Not now**; nothing switches before that press. On a narrower band, Settings > Move does the same. A model you name in your prompt ("Opus medium" now counts too, in any language) or pick in the app clears a model tip shown before it; before, a Fable tip from the last task stayed up right after you moved to Opus.
 - **0.9.29** `/route effort retest` is gone, with the global "per-message effort" check it reset: since 0.9.26 a cache break only pauses auto effort in its own chat, so that check no longer changed anything. `/route status` no longer shows it.
 - **0.9.28** No change in behaviour: the choice of each step's model and effort is now one small, fully tested module, so later fixes to routing touch one place.
 - **0.9.27** The band shows the effort you named in your prompt ("use low effort"), which is what that turn runs at; before, it showed the chat's own pick. Keep awake and the Everywhere switches now live in one module, so this chat's pick and Everywhere are resolved in one place; when another session flips Everywhere, a chat with its own keep-awake pick is left as it is.
@@ -102,7 +103,7 @@ No setup is needed: the built-in rules apply until you add a `~/.claude/routing.
 | Codex, Antigravity | The `mcp__router__codex` and `mcp__router__antigravity` tools run them on the newest model of the role's family, with the standard flags: read-only by default, or with `write: true` allowed to change files and run commands. Codex stays inside the work folder; Antigravity has no folder limit and can edit any file you can. Running them yourself in Bash is fine too. | Automatic |
 
 **Floors:** classes marked `floor` in routing.json never get a lower model or effort than the main default.
-**Your words win:** "use sonnet", "high effort", "think harder", "run haiku subagents", with "from now on" to keep it for the chat, beat every rule and floor.
+**Your words win:** "use sonnet", "high effort", "think harder", "run haiku subagents", or a model with its effort ("Opus medium", in any language), with "from now on" to keep it for the chat, beat every rule and floor. A turn where you name a model, or a model you pick in the app, gets no model tip, and a tip shown before goes away.
 
 ## Band and Settings
 

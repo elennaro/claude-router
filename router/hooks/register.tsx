@@ -47,6 +47,10 @@ const plan = atom({ plugin: 'router', key: 'plan' } as const, null as Plan | nul
 const switches = atom({ plugin: 'router', key: 'switches' } as const, [] as Array<Switch>)
 // the settings' atoms (features, units, keep-awake hours, this chat's keep awake and compact point) live in chat-settings
 const SWITCHES_SHOWN = 10
+// the band's arrows as bandFit counts them: the effort's two 1-cell buttons and their gaps; the model's two add 7 cells,
+// and on the desktop each button's padding
+const EFFORT_ARROWS = '‹'.repeat(4)
+const MODEL_ARROWS = '‹'.repeat(10)
 const WARN_UNDO_USD = 0.1 // 👎 on a model pick: a rebuild above this is said first (a toast), below it goes back silently
 
 // The plan's usage windows as Claude Code reports them (nothing on an API key), and how many API-price dollars this
@@ -152,6 +156,7 @@ type State = {
   autoTarget?: string // the effort the router picked at the last main step, before the arrows ('' when it did not route it)
   adjustRow?: { id: string; turn: number } // this prompt's training row for the arrows, so more presses change one row
   modelRow?: { id: string; turn: number; from: string } // the same for the Settings move buttons
+  modelAim?: string // the model the band's model arrows point at, waiting for the switch press (in memory: a restart may drop it)
   keptGrowth?: number // the growth per step last kept for this chat, for after a restart (until 3 new steps tell it again)
   seg: { ctx: number; steps: number } // where the chat stood at its first step since the last compaction or clear: its growth per step
   briefRun: Map<string, string> // brief hash -> the agentId of its latest run
@@ -802,7 +807,7 @@ async function clearChat($: EngineInterface, s: State) {
     session: '', label: '', lastLedgerTurn: '', stickyAsk: undefined, ask: undefined, seenPrompt: false, hasClassified: false,
     hadClass: false, lastClass: null, lastHintModel: null, switchTurn: false, sure: false, samples: [], turnCount: 0, quietUntil: 0, declined: null, unhappy: 0,
     prev: NO_PREV, lastContext: 0, mainSteps: 0, mainOut: 0, rerouted: 0, lastRerouted: '', lastSwitch: '', lastEffortSwitch: '', lastQuick: '', promptText: '', turnRows: [], lastRows: [], lastStay: -1,
-    waiting: undefined, answered: 0, effortMine: false, adjust: 0, autoTarget: '', adjustRow: undefined,
+    waiting: undefined, answered: 0, effortMine: false, adjust: 0, autoTarget: '', adjustRow: undefined, modelAim: undefined,
   })
   for (const m of [s.briefs, s.asideAgents, s.agentEffort, s.agentType, s.agentAsked, s.agentSpend, s.briefRun, s.wastedRuns]) m.clear()
   s.savedAgents = NO_AGENTS // the old chat's memory stays in the store, for a resume of it
@@ -876,13 +881,30 @@ async function pinEffort($: EngineInterface, s: State, dir: 1 | -1) {
   $.ui.toast(breaksCache ? `Effort ${to} for this chat; here an effort change re-writes the cache once, about ${price}` : `Effort ${to} for this chat`)
 }
 
-// Settings > This chat > Move (owner ask 2026-11-28): one model step lower or higher (Haiku, Sonnet, Opus, Fable), now or
-// after a compaction, queued while Claude answers; the model stays on auto. With Training on, the prompt's row says the
+// The chat's model now: its own pick, else the session's.
+const chatModel = async ($: EngineInterface) => family((await read($, chat)).model ?? (await $.session.model()))
+// One family step from a model (Haiku, Sonnet, Opus, Fable); undefined past either end. A click may reach Fable: it is
+// the person's own choice, never the router's.
+const nextFamily = (from: string, dir: 1 | -1): string | undefined => FAMILIES[FAMILIES.indexOf(family(from)) + dir]
+const endToast = ($: EngineInterface, cur: string, dir: 1 | -1) => $.ui.toast(`${pretty(cur)} is already the ${dir < 0 ? 'lowest' : 'highest'} model`)
+
+// The band's model arrows (owner ask 2026-12-10): each press aims one family further from the chat's model; nothing
+// switches until the offer row's button, which says what the re-read costs (a model switch re-reads the chat).
+async function aimModel($: EngineInterface, s: State, dir: 1 | -1) {
+  const cur = await chatModel($)
+  const from = s.modelAim ?? cur
+  const to = nextFamily(from, dir)
+  if (!to) return void endToast($, from, dir)
+  s.modelAim = to === cur ? undefined : to
+  $.ui.invalidate('ui.render')
+}
+
+// Settings > This chat > Move (owner ask 2026-11-28) and the band's model arrows: the chat to another model, now or after
+// a compaction, queued while Claude answers; the model stays on auto. With Training on, the prompt's row says the
 // router's model was wrong and which way.
-async function moveModel($: EngineInterface, s: State, dir: 1 | -1, compact: boolean) {
-  const cur = family((await read($, chat)).model ?? (await $.session.model()))
-  const to = FAMILIES[FAMILIES.indexOf(cur) + dir]
-  if (!to) return void $.ui.toast(`${pretty(cur)} is already the ${dir < 0 ? 'lowest' : 'highest'} model`)
+async function moveModel($: EngineInterface, s: State, to: string, compact: boolean) {
+  const cur = await chatModel($)
+  s.modelAim = undefined
   if (!s.headless && (await everywhere($)).labels) {
     const at = await stamp($, s)
     if (s.modelRow?.turn !== s.turnCount) {
@@ -1423,7 +1445,13 @@ export const register: Register = on => {
   on('classic.PostModelSwitch', async ($, e, next) => shield($, e, next, async go => {
     const isOwn = !!s.ownSwitch && family(e.to_model) === s.ownSwitch
     if (isOwn) { s.ownSwitch = undefined; s.baseEffort = '' } // the switch may reset the picker's effort: learn its default again
-    else if (!e.agent_id && e.source !== 'auto' && e.source !== 'resume') await update($, chat, (c): ChatModel => ({ ...c, model: null, by: 'you', routed: false, from: null }))
+    else if (!e.agent_id && e.source !== 'auto' && e.source !== 'resume') {
+      await update($, chat, (c): ChatModel => ({ ...c, model: null, by: 'you', routed: false, from: null }))
+      // the owner just chose the model: a tip or offer raised before it is moot (owner case 2026-12-10)
+      await update($, hint, () => null)
+      await update($, advice, () => null)
+      s.modelAim = undefined
+    }
     return go(e)
   }))
   on('tool.call', { tool: new RegExp(`^(${TODO_TOOLS.join('|')})$`) }, async ($, e, next) => shield($, e, next, async go => {
@@ -1581,7 +1609,9 @@ export const register: Register = on => {
       // a new task the router's own pick may be too weak for (or one it can't place): back to the default; the chat is still short
       await update($, chat, (c): ChatModel => ({ ...c, model: null, by: null }))
     }
-    if (cls && s.routeModels) await suggest($, s, cls)
+    // a model named in the prompt is the owner's word: no model tip this turn, and an old one goes (owner case 2026-12-10)
+    if (s.ask?.model) { await update($, hint, () => null); await update($, advice, () => null) }
+    if (cls && s.routeModels && !s.ask?.model) await suggest($, s, cls)
     else if (cls) s.lastClass = cls // effort-only: the class still sets the effort, with no model tip
     else if (cls === null) s.lastClass = null // a new task with no class: back to the default effort
     if (felt === 'unhappy' && s.unhappy === 4 && s.routeModels) await unhappyTip($, s) // once per task, even after an earlier tip or Not now: a new reason
@@ -1857,8 +1887,11 @@ export const register: Register = on => {
     // (the arrows then pin it for the chat); '' with the router off or before the first step
     // an effort named in the prompt wins over all of these, so it is what shows (settings table 2026-12-10)
     const shownEffort = !f.v.isOn ? '' : s.ask?.effort ?? (s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ownEffort(s, picked))
-    const arrowsPart: BandPart = { key: 'arrows', forms: shownEffort ? ['‹‹‹‹'] : [], button: true }
+    const arrowsPart: BandPart = { key: 'arrows', forms: shownEffort ? [EFFORT_ARROWS] : [], button: true }
+    // the model arrows (owner ask 2026-12-10): drawn only beside the effort arrows (shown.arrows), so they come later in the order
+    const modelPart: BandPart = { key: 'models', forms: shownEffort ? [MODEL_ARROWS] : [], button: true }
     const awakePart: BandPart = { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true }
+    const runModel = f.main?.model ?? s.cfg.main.model
     const lead = f.v.isOn ? `● ${f.now}` : `● Router off ${f.where}`
     const shown = bandFit(e.props.bodyColumns, e.surface === 'desktop', [
       { key: 'lead', forms: [lead], required: true },
@@ -1877,6 +1910,7 @@ export const register: Register = on => {
       // a chat too small to nudge yet: its switch only where nothing else needs the room
       ...(canNudge ? [] : [awakePart]),
       { key: 'cache', forms: !f.v.isOn || left === undefined ? ['Cache'] : left === 0 ? ['Cache expired'] : [`Cache ${K} · ${left} min left`, `Cache · ${left} min left`, 'Cache'], button: true, required: true },
+      modelPart, // after every part the owner placed: on a narrow band Settings > Move does the same
       { key: 'hit', forms: f.v.isOn && f.hit !== undefined ? [`hit ${f.hit}%`] : [] },
     ])
     const cacheLabel = shown.cache!
@@ -1891,7 +1925,14 @@ export const register: Register = on => {
             ? shown.arrows
               ? (
                   <Box key="router-arrows" flexDirection="row" alignItems="center" columnGap={2}>
-                    <Text><Text color={modelColor(f.main?.model ?? s.cfg.main.model)}>●</Text> {pretty(f.main?.model ?? s.cfg.main.model)}</Text>
+                    {shown.models
+                      ? [
+                          <Text key="router-dot" color={modelColor(runModel)}>●</Text>,
+                          <Button key="router-aim-down" plain dimColor={!nextFamily(s.modelAim ?? runModel, -1)} label="‹" onPress={() => aimModel($, s, -1)} />,
+                          <Text key="router-aim-name">{pretty(runModel)}</Text>,
+                          <Button key="router-aim-up" plain dimColor={!nextFamily(s.modelAim ?? runModel, 1)} label="›" onPress={() => aimModel($, s, 1)} />,
+                        ]
+                      : <Text><Text color={modelColor(runModel)}>●</Text> {pretty(runModel)}</Text>}
                     {/* at the end of the range an arrow stays, dimmed, so the row never shifts */}
                     <Button key="router-arrow-down" plain dimColor={shiftEffort(shownEffort, -1) === shownEffort} label="‹" onPress={() => adjustEffort($, s, -1)} />
                     <Text tabular>{shownEffort}</Text>
@@ -1931,7 +1972,19 @@ export const register: Register = on => {
           </Box>
         )
       : null
-    const offerRow = waitRow ?? (offer
+    // the model arrows aimed at another model: the switch waits for this row's button, which names the cost first
+    const aim = f.v.isOn && s.modelAim ? s.modelAim : undefined
+    const aimCompacts = aim ? compactsFirst(from, aim, s.lastContext, s.answered ?? 0) : false
+    const aimRow = aim
+      ? (
+          <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
+            <Text color="warning" wrap="wrap">{pretty(aim)} for this chat?{costs(aim, rebuildUsd(aim, s.lastContext))}</Text>
+            <Button key="router-switch" variant="primary" label={switchLabel(s, from, aim, { compact: aimCompacts, by: 'auto' })} onPress={() => moveModel($, s, aim, aimCompacts)} />
+            <Button key="router-aim-no" plain dimColor label="Not now" onPress={() => { s.modelAim = undefined; $.ui.invalidate('ui.render') }} />
+          </Box>
+        )
+      : null
+    const offerRow = waitRow ?? aimRow ?? (offer
       ? (
           <Box key="router-offer" flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)} width={e.props.bodyColumns}>
             <Text color="warning" wrap="wrap">{offer.action === 'up' ? `The work ahead looks harder: ${pretty(offer.model)} fits it better.` : `The work ahead looks lighter: ${pretty(offer.model)} does it as well.`}{costs(offer.model, offer.usd)}</Text>
@@ -2229,11 +2282,11 @@ export const register: Register = on => {
         const cur = family(picked.model ?? model)
         const ctx = s.lastContext
         const move = (dir: 1 | -1, compact: boolean) => {
-          const to = FAMILIES[FAMILIES.indexOf(cur) + dir]
+          const to = nextFamily(cur, dir)
           const key = `router-move-${dir < 0 ? 'down' : 'up'}${compact ? '-compact' : ''}`
-          if (!to) return <Button key={key} plain dimColor label={dir < 0 ? 'Lower' : 'Higher'} onPress={() => moveModel($, s, dir, compact)} />
+          if (!to) return <Button key={key} plain dimColor label={dir < 0 ? 'Lower' : 'Higher'} onPress={() => endToast($, cur, dir)} />
           const usd = compact ? stepUsd(cur, ctx, COMPACT_OUT) + rebuildUsd(to, Math.min(ctx, COMPACT_KEEP)) : rebuildUsd(to, ctx)
-          return <Button key={key} label={`${pretty(to)}${ctx >= 1000 ? ` · ${money(usd)}` : ''}`} onPress={() => moveModel($, s, dir, compact)} />
+          return <Button key={key} label={`${pretty(to)}${ctx >= 1000 ? ` · ${money(usd)}` : ''}`} onPress={() => moveModel($, s, to, compact)} />
         }
         // two rows, so each button is only the model and its cost and fits the docked panel
         const line = (when: string, compact: boolean) => (

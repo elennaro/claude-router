@@ -147,9 +147,11 @@ export function explicitAsk(text: string): Ask | undefined {
   const first = (re: RegExp) => re.exec(t)?.slice(1).find(Boolean)
   const agents = first(new RegExp(`\\b(?:use|run|spawn)\\s+${FAM}\\s+(?:sub)?agents?\\b|\\b(?:sub)?agents?\\s+(?:on|with|using)\\s+${FAM}\\b`))
   // a family next to a verb of choosing; "a post about opus", "why is the haiku model slower" are not asks (audit 2026-11-18)
-  const model = first(new RegExp(`\\b(?:use|using|switch to|run (?:it|this) (?:on|with)|do (?:it|this) (?:on|with)|answer with|with the)\\s+(?:the\\s+)?${FAM}\\b(?!\\s+(?:sub)?agents?)`))
+  // a family with an effort right after it ("Opus Medium") names the setting itself, in any language (owner case 2026-12-10)
+  const pair = new RegExp(`\\b${FAM}\\s+(low|medium|high|xhigh|max)\\b(?!\\s+effort)`).exec(t)
+  const model = first(new RegExp(`\\b(?:use|using|switch to|run (?:it|this) (?:on|with)|do (?:it|this) (?:on|with)|answer with|with the)\\s+(?:the\\s+)?${FAM}\\b(?!\\s+(?:sub)?agents?)`)) ?? pair?.[1]
   // an effort as an instruction ("with low effort", "effort: high", "high effort please" at the end), not "a low effort change"
-  const level = first(/\b(?:with|at|on|use)\s+(low|medium|high|xhigh|max)\s+effort\b|\beffort\s*[:=]?\s*(low|medium|high|xhigh|max)\b|\b(low|medium|high|xhigh|max)\s+effort(?:\s+(?:please|pls))?\s*[.!]?\s*$/)
+  const level = first(/\b(?:with|at|on|use)\s+(low|medium|high|xhigh|max)\s+effort\b|\beffort\s*[:=]?\s*(low|medium|high|xhigh|max)\b|\b(low|medium|high|xhigh|max)\s+effort(?:\s+(?:please|pls))?\s*[.!]?\s*$/) ?? pair?.[2]
   const think = /\bthink harder\b/.test(t) ? 'xhigh' : /\bthink hard\b/.test(t) ? 'high' : /\b(no need to think|don't overthink)\b/.test(t) ? 'low' : undefined
   const effort = level ?? think
   if (!model && !effort && !agents) return undefined

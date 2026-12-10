@@ -1222,6 +1222,67 @@ test("a model picked in the app beats the router's pick for the chat (owner case
   await band.unmount()
 })
 
+test('a model named in the prompt, in any language, drops the model tip and runs the turn on it (owner case 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const models: Array<string> = []
+  const routing = JSON.stringify({ main: { model: 'sonnet', effort: 'medium' }, classes: { 'rare-hard': { model: 'fable', effort: 'xhigh', floor: true } } })
+  wire(on, { sent: [], models, files: { '/home/.claude/routing.json': routing } })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: 'Plan the migration of the whole billing service, use opus' }) // rare-hard with a model of yours: no tip
+  expect(await band.find({ type: 'Text', text: /fits this task better/ })).toBeFalsy()
+  await $.prompt.submit({ text: 'Do a deep research of side jobs I could run online' }) // rare-hard: a Fable tip
+  expect(await band.find({ type: 'Text', text: /Fable fits this task better/ })).toBeTruthy()
+  await $.prompt.submit({ text: 'Was ist Lastverteilung? Und stell das Modell auf Haiku Low um.' }) // a question, then the model in another language
+  expect(await band.find({ type: 'Text', text: /fits this task better/ })).toBeFalsy()
+  await step($, 'medium')
+  expect(models.at(-1)).toBe('haiku')
+  await band.unmount()
+})
+
+test('a model picked in the app drops a model tip raised before it (owner case 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const routing = JSON.stringify({ main: { model: 'sonnet', effort: 'medium' }, classes: { 'rare-hard': { model: 'fable', effort: 'xhigh', floor: true } } })
+  wire(on, { sent: [], files: { '/home/.claude/routing.json': routing } })
+  on('classic.PostModelSwitch', () => ({}))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: 'Do a deep research of side jobs I could run online' })
+  expect(await band.find({ type: 'Text', text: /Fable fits this task better/ })).toBeTruthy()
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'picker' })
+  expect(await band.find({ type: 'Text', text: /fits this task better/ })).toBeFalsy()
+  await band.unmount()
+})
+
+test('the band model arrows aim one family at a time and switch only from the row that names the cost (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const models: Array<string> = []
+  const toasts: Array<string> = []
+  wire(on, { sent: [], models, tokens: 50_000, haiku: 'critique 0.95' })
+  on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 200 } }) // the model arrows come last: a wide band
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium')
+  await band.press({ key: 'router-aim-down' }) // Opus → Sonnet
+  await band.press({ key: 'router-aim-down' }) // → Haiku
+  expect(await band.find({ type: 'Text', text: /^Haiku for this chat\? Switching re-reads the chat: about \$/ })).toBeTruthy()
+  await band.press({ key: 'router-aim-down' })
+  expect(toasts.at(-1)).toBe('Haiku is already the lowest model')
+  await step($, 'medium')
+  expect(models.at(-1)).not.toBe('haiku') // nothing switched by the arrows alone
+  await band.press({ key: 'router-aim-up' }) // back to Sonnet
+  expect(await band.find({ type: 'Text', text: /^Sonnet for this chat\?/ })).toBeTruthy()
+  await band.press({ key: 'router-switch' })
+  await step($, 'medium')
+  expect(models.at(-1)).toBe('sonnet')
+  expect(await band.find({ type: 'Text', text: /for this chat\?/ })).toBeFalsy()
+  await band.press({ key: 'router-aim-up' }) // Sonnet → Opus, then back: nothing aimed
+  await band.press({ key: 'router-aim-down' })
+  expect(await band.find({ type: 'Text', text: /for this chat\?/ })).toBeFalsy()
+  await band.unmount()
+})
+
 test('effort only: a subagent keeps its model but gets its tier effort', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []
