@@ -3599,13 +3599,52 @@ test('one cache break after an effort change is noise and keeps auto effort; two
   await band.press({ key: 'router-arrow-up' })
   o.read = 0; o.write = 100_000
   await step($, 'medium') // the second break of the last three changes
-  expect(toasts.filter(t => /broke the prompt cache/.test(t)).length).toBe(1)
-  expect(o.store.get('perMessage')).toBe('unsupported')
+  expect(toasts.filter(t => /broke the prompt cache twice; auto effort pauses in this chat for 20 steps/.test(t)).length).toBe(1)
+  expect(o.store.get('perMessage')).toBe(undefined) // nothing global: other chats keep auto effort
   expect(sent).toEqual(['high', 'xhigh', 'high', 'xhigh'])
-  // auto effort is off, the arrows are not: the next request runs at the picker's medium, and an arrow pins a step from it, with its cost
+  // paused, the arrows stay: the next request runs at the picker's medium, and an arrow pins a step from it, with its cost
   expect(await band.find({ key: 'router-arrow-down' })).toBeTruthy()
   await band.press({ key: 'router-arrow-down' })
   expect(toasts.at(-1)).toMatch(/^Effort low for this chat; here an effort change re-writes the cache once, about \$0\.[1-9]/)
+  await band.unmount()
+})
+
+test('an "unsupported" stored by the old cache guard is dropped at start, so auto effort routes again (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  const store = new Map<string, unknown>([['perMessage', 'unsupported']])
+  wire(on, { sent, tokens: 5_000, haiku: 'critique 0.95', store })
+  on('store.delete', (_: unknown, e: { key: string }) => { store.delete(e.key); return { value: undefined } })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  expect(store.has('perMessage')).toBe(false)
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium')
+  expect(sent).toEqual(['high'])
+})
+
+test('auto effort paused by cache breaks comes back by itself after 20 steps (owner ask 2026-12-10: almost always on)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  const o = { sent, tokens: 5_000, haiku: 'critique 0.95', read: 100_000, write: 0, store: new Map<string, unknown>([['gaps', []]]), ownClock: true }
+  wire(on, o)
+  mock.clock(on, { now: 1_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium') // high
+  for (const dir of ['up', 'down']) { // two changes, both break the cache
+    await band.press({ key: `router-arrow-${dir}` })
+    o.read = 0; o.write = 100_000
+    await step($, 'medium')
+    o.read = 100_000; o.write = 0
+  }
+  expect(sent.at(-1)).toBe('high') // the step that paused it ran as routed
+  for (let i = 0; i < 19; i++) await step($, 'medium')
+  expect(sent.at(-1)).toBe('medium') // paused: the picker's effort
+  await step($, 'medium')
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('high') // back on auto: the task's class sets it again
   await band.unmount()
 })
 

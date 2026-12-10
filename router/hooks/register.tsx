@@ -118,7 +118,7 @@ type State = {
   headless: boolean // claude -p runs (scripts, agent harnesses): their frontmatter decides, the router only counts
   agentEffort: Map<string, string>
   defs: Map<string, Def>
-  prev: { effort: string; read: number; at: number; model: string } // main-loop cache guard
+  prev: { effort: string; read: number; at: number; model: string } // main-loop cache guard; read: the cache after that step (read + written)
   lastContext: number // prompt tokens of the last main-loop step
   mainSteps: number // main-loop steps in this chat: its age, for the switch-down math
   mainOut: number // output tokens of those steps: the typical answer size
@@ -151,6 +151,7 @@ type State = {
   answered?: number // the chat's answered turns: a long chat compacts before a model switch
   effortMine?: boolean // the person changed the picker's effort in this chat: it stays theirs
   effortBreaks?: Array<boolean> // the last three effort changes on one model: did each break the prompt cache
+  effortPausedUntil?: number // auto effort pauses in this chat until this main step (cache breaks after effort changes)
   askedEffort?: string // the app picker's effort on the main chat's last step (in memory: the next step tells it again)
   adjust?: number // the band's effort arrows: steps from the router's pick, for this task (a new task starts at 0)
   autoTarget?: string // the effort the router picked at the last main step, before the arrows ('' when it did not route it)
@@ -293,7 +294,10 @@ async function load($: EngineInterface, s: State) {
   void flush($, s) // this project's totals for the band
   const checked = (await $.store.get('prices')) as PriceCheck | undefined
   if (checked?.table) setPrices(checked.table) // last week's check of the pricing page
-  const stored = (await $.store.get('perMessage')) as RouterView['perMessage'] | undefined
+  let stored = (await $.store.get('perMessage')) as RouterView['perMessage'] | undefined
+  // only the cache guard before 0.9.26 stored "unsupported", from a single break that was mostly noise: it never cleared
+  // by itself, so it is dropped and auto effort is back (owner, 2026-12-10); a pause now lives in the chat only
+  if (stored === 'unsupported') { await $.store.delete('perMessage'); stored = undefined }
   await update($, view, (v): RouterView => ({ ...v, isOn: s.cfg.mode !== 'off', autoEffort: s.cfg.autoEffort, perMessage: stored ?? 'unknown' }))
   // a reload starts the module empty while the session's atoms stay: take the chat's switches back from them
   const v = await read($, view)
@@ -881,7 +885,7 @@ async function pinEffort($: EngineInterface, s: State, dir: 1 | -1) {
   const to = shiftEffort(now, dir)
   if (to === now) return void $.ui.toast(`Effort is already ${now}`)
   await setChatEffort($, s, to)
-  const breaksCache = (await read($, view)).perMessage === 'unsupported'
+  const breaksCache = isEffortPaused(s) || (await read($, view)).perMessage === 'unsupported'
   const price = money(rebuildUsd(s.prev.model || s.cfg.main.model, s.lastContext))
   $.ui.toast(breaksCache ? `Effort ${to} for this chat; here an effort change re-writes the cache once, about ${price}` : `Effort ${to} for this chat`)
 }
@@ -1320,23 +1324,27 @@ async function setChatEffort($: EngineInterface, s: State, effort: string | null
 
 // Only two steps on the same model, with no compaction or /clear between them (both reset prev), say anything about effort.
 // The cache also breaks now and then with no effort change (about 1 request in 200 in the owner's transcripts, 2026-12-10;
-// effort changes kept it 336 times of 341), so auto effort goes off only when 2 of the last 3 changes broke it.
-const BREAKS_OFF = 2
-async function guardCache($: EngineInterface, s: State, sent: string, read0: number, now: number, model: string) {
+// effort changes kept it 336 times of 341). Auto effort stays on almost always (owner, 2026-12-10): 2 breaks in the last
+// 3 changes only pause it in this chat for EFFORT_PAUSE_STEPS main steps, and it comes back by itself. Nothing global is
+// written: a stored "off" could never clear, since with auto effort off the router makes no change to learn from.
+const BREAKS_PAUSE = 2
+const EFFORT_PAUSE_STEPS = 20
+const isEffortPaused = (s: State) => s.mainSteps < (s.effortPausedUntil ?? 0)
+async function guardCache($: EngineInterface, s: State, sent: string, read0: number, written: number, now: number, model: string) {
   if (s.prev.effort && s.prev.model === family(model) && sent !== s.prev.effort) {
     const broke = isCacheBreak(s.prev.read, read0, now - s.prev.at)
     s.effortBreaks = [...(s.effortBreaks ?? []), broke].slice(-3)
-    if (broke && s.effortBreaks.filter(Boolean).length >= BREAKS_OFF) {
-      await $.store.set('perMessage', 'unsupported')
-      await update($, view, (v): RouterView => ({ ...v, perMessage: 'unsupported' }))
-      s.autoTarget = '' // the router no longer sets the effort: from now on the arrows pin the chat's own
-      $.ui.toast('An effort change broke the prompt cache; auto effort is off (/route effort retest to measure again)')
+    if (broke && s.effortBreaks.filter(Boolean).length >= BREAKS_PAUSE) {
+      s.effortPausedUntil = s.mainSteps + EFFORT_PAUSE_STEPS
+      s.effortBreaks = [] // the pause starts the count over
+      s.autoTarget = '' // the router does not set the effort during the pause: the arrows pin the chat's own
+      $.ui.toast(`Effort changes broke the prompt cache twice; auto effort pauses in this chat for ${EFFORT_PAUSE_STEPS} steps`)
     } else if (!broke && s.prev.read > 20000 && ++s.cleanChanges >= 2) {
       await $.store.set('perMessage', 'ok')
       await update($, view, (v): RouterView => ({ ...v, perMessage: 'ok' }))
     }
   }
-  s.prev = { effort: sent, read: read0, at: now, model: family(model) }
+  s.prev = { effort: sent, read: read0 + written, at: now, model: family(model) } // the cache after this step: a break right after a break still shows
   await update($, view, (v): RouterView => ({ ...v, lastEffort: sent || null }))
 }
 
@@ -1761,7 +1769,7 @@ export const register: Register = on => {
         // and stays theirs for the chat, also when they set it back to where it started (owner case 2026-11-28)
         if (!s.aside && String(e.effort) !== s.baseEffort) s.effortMine = true // an ultrathink turn raises only its own
         const isDefault = !s.effortMine
-        const routes = s.cfg.mode !== 'off' && !s.headless && s.cfg.autoEffort && isDefault && v.perMessage !== 'unsupported' && !s.aside && !!target && !picked?.effort
+        const routes = s.cfg.mode !== 'off' && !s.headless && s.cfg.autoEffort && isDefault && v.perMessage !== 'unsupported' && !isEffortPaused(s) && !s.aside && !!target && !picked?.effort
         s.autoTarget = routes ? target : ''
         if (routes) { effort = shiftEffort(target, s.adjust ?? 0) as typeof effort; why = s.adjust ? 'adjust' : raiseSteps(s.unhappy) > 0 ? 'unhappy' : 'class' }
       }
@@ -1878,7 +1886,7 @@ export const register: Register = on => {
       const probeFile = await $.env.get('ROUTER_PROBE_LOG')
       if (probeFile) await probeLog($, probeFile, { at: now, index: e.index, effort: sent, model: u.model, read: u.cache_read_input_tokens, write: u.cache_creation_input_tokens, input: u.input_tokens, output: u.output_tokens })
       // another model has its own prompt cache: guardCache compares only steps on the same model
-      if (!probe) await guardCache($, s, sent, u.cache_read_input_tokens, now, u.model)
+      if (!probe) await guardCache($, s, sent, u.cache_read_input_tokens, u.cache_creation_input_tokens, now, u.model)
       if (!probe && !s.headless && s.cfg.mode !== 'off') {
         if ((sent !== String(e.effort) || model) && s.lastRerouted !== e.turnId) {
           s.lastRerouted = e.turnId
