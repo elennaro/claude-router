@@ -1450,7 +1450,9 @@ export const register: Register = on => {
   on('session.measure', async ($, e, next) => { if (e.rateLimits.length) await refreshPlan($, s, e.rateLimits).catch(() => undefined); return next(e) })
   // The main turn closes (keep-awake waits while one is open); this chat's own auto-compact point (Settings) is checked then, compacted just after.
   on('turn.complete', async ($, e, next) => shield($, e, next, async go => {
-    if (e.turnId === s.openTurn) s.openTurn = ''
+    // main turns never overlap, so the main turn's end closes it whatever its id: a compaction inside the turn can end it
+    // under another id, and a stale open turn kept a queued Compact first waiting forever (owner case 2026-12-09)
+    if (e.agentId === undefined) s.openTurn = ''
     // the nudge's turn is over: a later turn no prompt hook sees (a notification, a meta prompt) is not a nudge
     if (e.agentId === undefined && !s.pinging && !e.isAborted) s.answered = (s.answered ?? 0) + 1
     if (e.agentId === undefined) { s.pinging = false; s.ownPrompt = false }

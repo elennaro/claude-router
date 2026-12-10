@@ -3302,6 +3302,28 @@ test('a switch pressed during a turn is queued with a Cancel, runs once when the
   await band.unmount()
 })
 
+test('a queued switch still runs when the main turn ends under another id than it started with (owner case 2026-12-09: Compact first stayed queued)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 40_000, read: 40_000, ownClock: true, files: { '/home/.claude/routing.json': FABLE_TIP } } as any
+  const ran: Array<string> = []
+  wire(on, opts)
+  appModel(on, $, opts, ran)
+  const clock = mock.clock(on, { now: 1_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await turnOn($, opts, clock)
+  await $.prompt.submit({ text: 'Do a deep research of side jobs I could run online' })
+  await turnOn($, opts, clock, 'medium', false) // the turn starts as 'u'
+  await band.press({ key: 'router-switch' })
+  // Claude Code compacted inside the turn: the turn that ends is not the one that started
+  await $.turn.complete({ turnId: 'u-after-compact', answer: '', durationMs: 1, isAborted: false, reason: 'answer' })
+  await clock.advance(600)
+  expect(ran).toEqual(['model fable'])
+  expect(await band.find({ key: 'router-wait-cancel' })).toBeFalsy()
+  await band.unmount()
+})
+
 test('Settings Move: one model step now or after a compaction, with its cost; auto stays; the ends dim (owner ask 2026-11-28)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opts = { sent: [] as Array<unknown>, models: [] as Array<string>, tokens: 40_000, read: 40_000, ownClock: true, files: { '/home/.claude/routing.json': ROUTING } } as any
