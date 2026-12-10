@@ -49,8 +49,10 @@ function. `policy.ts`, `view.ts`, `db.ts`, `outside.ts` stay as they are.
    event (start, resume, compaction, /clear, idle, switch here, switch in another session) gives the resolved value
    and the button the band shows. A press test for every band and panel button: press, state, next render. Run a
    mutation sample over `register.tsx` (about 40 mutations, spread over the hooks) to find behaviour no test holds.
-2. **`chat-settings.ts`.** The resolver and per-chat prefs; every caller uses it. This is the bug class of 0.9.25.
-   Release after it.
+2. **`chat-settings.ts`.** Done 2026-12-10 (0.9.27): keep awake, the Everywhere switches, units, keep-awake hours, the
+   compact point and per-chat prefs. Routing mode and the effort pick still resolve in register.tsx; they move with
+   step 3, next to the effort decision. Engine rules found here: a module reads and writes only atoms declared in it,
+   and `$` crosses an import only into a `function` declaration, so modules export plain functions and own their atoms.
 3. **Pure decisions out of `turn.step`.** `decideEffort` and `decideModel` with unit tests; the hook only gathers
    inputs, calls them and records. Release after it.
 4. **Features out, one per commit:** keep awake, compaction, chat model, classify, agents, ledger, paste, outside

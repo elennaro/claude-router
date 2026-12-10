@@ -3,6 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import {
   BUILTIN, CLASS_LABELS, adviseSwitch, effortRank, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, compactPoints, compactTone, compactsPer100,
 } from '../hooks/policy'
+import { everywhereOf, resolveAwake } from '../hooks/chat-settings'
 import { addWhy, cacheClock, minutesLeft, whoWords, whyWords, boardHtml, cacheStrength, cardLayout, hitPct, svgSize, switchCost, netWords, planFmt, planRate, savedUsd, shade, statsSvg, toneColor, withMode } from '../hooks/view'
 import { RUNNER, type Step, bucketsOf, labelOf, livesOf } from '../hooks/db'
 import { shield } from '../hooks/guard'
@@ -3905,6 +3906,25 @@ test('Settings shows Routing Everywhere off when another session turned it off, 
   await panel.press({ key: 'router-tab-settings' })
   expect((await panel.find({ key: 'router-global-off' }))?.props.variant).toBe('primary')
   expect((await panel.find({ key: 'router-global-on' }))?.props.variant).not.toBe('primary')
+  await panel.unmount()
+})
+
+test("keep awake resolves this chat's pick over Everywhere; Everywhere's missing switches are on, training off", () => {
+  expect([resolveAwake(null, true), resolveAwake(null, false), resolveAwake(true, false), resolveAwake(false, true)]).toEqual([true, false, true, false])
+  expect(everywhereOf({})).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: true, labels: false })
+  expect(everywhereOf({ awake: false, labels: true, idle: true } as any)).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: false, labels: true }) // an old key is dropped
+})
+
+test("a resumed chat gets its own compact point back, and /clear starts the new chat on Claude Code's", { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  wire(on, { sent: [], tokens: 5_000, store: new Map<string, unknown>([['chat:sess-1', { compactAt: 150_000 }]]) })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  await panel.press({ key: 'router-tab-settings' })
+  expect(await panel.find({ key: 'router-compact-off' })).toBeTruthy() // "Use Claude Code's" shows only under a point of the chat's own
+  await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
+  expect(await panel.find({ key: 'router-compact-off' })).toBeFalsy()
   await panel.unmount()
 })
 

@@ -5,7 +5,8 @@ A Claude Code plugin (a "mod": a TypeScript hooks module the engine loads) that 
 ## Layout
 
 - `.claude-plugin/marketplace.json`: the repo is its own marketplace; the plugin is `router/`.
-- `router/hooks/register.tsx`: every hook (prompt, turn step, subagent spawn, compaction, session end, band, Settings, pane).
+- `router/hooks/register.tsx`: every hook (prompt, turn step, subagent spawn, compaction, session end, band, Settings, pane). Being split by feature: [docs/PLAN-modules.md](docs/PLAN-modules.md).
+- `router/hooks/chat-settings.ts`: keep awake (this chat's and Everywhere's), the other Everywhere switches, this chat's compact point and its saved prefs. Engine rules: a module reads and writes only atoms declared in it, and passes `$` across an import only into a `function` declaration.
 - `router/hooks/policy.ts`: pure routing logic and the built-in config `BUILTIN`. Calibrated defaults live here, never only in a user's `~/.claude/routing.json`.
 - `router/hooks/db.ts`: the ledger. All SQL and the node runner text; the plugin writes the runner to `~/.claude/router/sqlite.mjs` and sends it batches on stdin.
 - `router/hooks/outside.ts`: Codex and Antigravity tools, price and CLI version checks.
