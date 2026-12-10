@@ -3611,7 +3611,7 @@ test('one cache break after an effort change is noise and keeps auto effort; two
   await band.unmount()
 })
 
-test('an "unsupported" stored by the old cache guard is dropped at start, so auto effort routes again (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+test('the old global per-message state is dropped at start, and its "unsupported" no longer blocks auto effort (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const sent: Array<unknown> = []
   const store = new Map<string, unknown>([['perMessage', 'unsupported']])

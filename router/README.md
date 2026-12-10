@@ -28,6 +28,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.29** `/route effort retest` is gone, with the global "per-message effort" check it reset: since 0.9.26 a cache break only pauses auto effort in its own chat, so that check no longer changed anything. `/route status` no longer shows it.
 - **0.9.28** No change in behaviour: the choice of each step's model and effort is now one small, fully tested module, so later fixes to routing touch one place.
 - **0.9.27** The band shows the effort you named in your prompt ("use low effort"), which is what that turn runs at; before, it showed the chat's own pick. Keep awake and the Everywhere switches now live in one module, so this chat's pick and Everywhere are resolved in one place; when another session flips Everywhere, a chat with its own keep-awake pick is left as it is.
 - **0.9.26** Auto effort stays on. When effort changes break the prompt cache twice in a row of three, auto effort only pauses in that chat for 20 steps and comes back by itself; before, it went off in every chat and never came back on its own. An "off" left by an older version is cleared at start. The cache guard now also sees a break that follows another break.
@@ -130,7 +131,7 @@ All spend is measured against **no router**: the model and effort each request a
 
 **Widget:** a two-row glance over the cost bars. Turn it on in Settings, then drag it into the session rail (a mod can't place it there).
 
-`/route status` · `/route board` · `/route widget` · `/route on|off` (this chat) · `/route effort on|off` · `/route models on|off` · `/route effort retest` · `/route reload` (after editing routing.json).
+`/route status` · `/route board` · `/route widget` · `/route on|off` (this chat) · `/route effort on|off` · `/route models on|off` · `/route reload` (after editing routing.json).
 
 ## Configuration
 

@@ -27,7 +27,7 @@ const hint = atom({ plugin: 'router', key: 'hint' } as const, null)
 const isHidden = atom({ plugin: 'router', key: 'isHidden' } as const, false)
 const EMPTY_TALLY: Tally = { actualUsd: 0, baselineUsd: 0, extraUsd: 0 }
 const tally = atom({ plugin: 'router', key: 'tally' } as const, EMPTY_TALLY, { shape: 'tally-2' } /* 0.5: baseline is the no-router cost, extra split out */)
-const EMPTY_VIEW: RouterView = { isOn: true, autoEffort: true, routeModels: true, perMessage: 'unknown', lastClass: null, lastEffort: null, pickerEffort: null, rerouted: 0, routedAgents: 0 }
+const EMPTY_VIEW: RouterView = { isOn: true, autoEffort: true, routeModels: true, lastClass: null, lastEffort: null, pickerEffort: null, rerouted: 0, routedAgents: 0 }
 const view = atom({ plugin: 'router', key: 'view' } as const, EMPTY_VIEW, { shape: 'view-3' })
 const log = atom({ plugin: 'router', key: 'log' } as const, [] as Array<TurnLog>, { shape: 'log-2' })
 const mix = atom({ plugin: 'router', key: 'mix' } as const, {} as Mix)
@@ -118,7 +118,6 @@ type State = {
   lastContext: number // prompt tokens of the last main-loop step
   mainSteps: number // main-loop steps in this chat: its age, for the switch-down math
   mainOut: number // output tokens of those steps: the typical answer size
-  cleanChanges: number
   baseEffort: string // the effort the session started on: the app picker's default, routed like main.effort
   rerouted: number // main-loop turns sent at another effort than the picker's
   lastRerouted: string // turnId last counted in rerouted
@@ -290,11 +289,9 @@ async function load($: EngineInterface, s: State) {
   void flush($, s) // this project's totals for the band
   const checked = (await $.store.get('prices')) as PriceCheck | undefined
   if (checked?.table) setPrices(checked.table) // last week's check of the pricing page
-  let stored = (await $.store.get('perMessage')) as RouterView['perMessage'] | 'unsupported' | undefined
-  // only the cache guard before 0.9.26 stored "unsupported", from a single break that was mostly noise: it never cleared
-  // by itself, so it is dropped and auto effort is back (owner, 2026-12-10); a pause now lives in the chat only
-  if (stored === 'unsupported') { await $.store.delete('perMessage'); stored = undefined }
-  await update($, view, (v): RouterView => ({ ...v, isOn: s.cfg.mode !== 'off', autoEffort: s.cfg.autoEffort, perMessage: stored ?? 'unknown' }))
+  // before 0.9.29 the cache guard kept a global per-message effort state; a pause now lives in the chat only (owner, 2026-12-10)
+  if ((await $.store.get('perMessage')) !== undefined) await $.store.delete('perMessage')
+  await update($, view, (v): RouterView => ({ ...v, isOn: s.cfg.mode !== 'off', autoEffort: s.cfg.autoEffort }))
   // a reload starts the module empty while the session's atoms stay: take the chat's switches back from them
   const v = await read($, view)
   s.routeModels = v.routeModels
@@ -939,7 +936,7 @@ async function status($: EngineInterface, s: State): Promise<string> {
   const v = await read($, view)
   const t = await read($, tally)
   return [
-    `Router ${v.isOn ? 'on' : 'off'} · project ${s.project} · auto effort ${v.autoEffort ? 'on' : 'off'} · per-message effort ${v.perMessage}`,
+    `Router ${v.isOn ? 'on' : 'off'} · project ${s.project} · auto effort ${v.autoEffort ? 'on' : 'off'}`,
     `Routing: ${s.sources} · ${Object.keys(s.cfg.classes).length} classes · main ${s.cfg.main.model}/${s.cfg.main.effort}`,
     `Last class: ${v.lastClass ?? '-'} · last effort: ${v.lastEffort ?? '-'} (picker ${s.baseEffort || '-'}) · turns re-routed: ${s.rerouted} · agents routed: ${v.routedAgents}`,
     `This session (API-equivalent): spent ${money(t.actualUsd)}, about ${money(t.baselineUsd)} with no router → ${netWords(t)} (${money(savedUsd(t))} saved, ${money(t.extraUsd)} extra)`,
@@ -1278,9 +1275,6 @@ async function guardCache($: EngineInterface, s: State, sent: string, read0: num
       s.effortBreaks = [] // the pause starts the count over
       s.autoTarget = '' // the router does not set the effort during the pause: the arrows pin the chat's own
       $.ui.toast(`Effort changes broke the prompt cache twice; auto effort pauses in this chat for ${EFFORT_PAUSE_STEPS} steps`)
-    } else if (!broke && s.prev.read > 20000 && ++s.cleanChanges >= 2) {
-      await $.store.set('perMessage', 'ok')
-      await update($, view, (v): RouterView => ({ ...v, perMessage: 'ok' }))
     }
   }
   s.prev = { effort: sent, read: read0 + written, at: now, model: family(model) } // the cache after this step: a break right after a break still shows
@@ -1327,7 +1321,7 @@ export const register: Register = on => {
   const s: State = {
     cfg: BUILTIN, home: '', root: '', project: 'unknown', sources: 'built-in only', lastClass: null, lastHintModel: null,
     hasClassified: false, hadClass: false, aside: false, asideAgents: new Set(), unavailable: new Set(), headless: false, agentEffort: new Map(), defs: new Map(),
-    prev: NO_PREV, lastContext: 0, mainSteps: 0, mainOut: 0, cleanChanges: 0, baseEffort: '', rerouted: 0, lastRerouted: '', lastSwitch: '', lastEffortSwitch: '', lastQuick: '', promptText: '', turnRows: [], lastRows: [], lastStay: -1, agentType: new Map(), agentAsked: new Map(), agentSpend: new Map(), briefRun: new Map(), wastedRuns: new Set(), paneOpened: false, pasted: false, coldTimer: undefined, minuteTick: undefined, awakeSince: 0, pinging: false, gapStart: 0, doneChecked: 0, awakeStop: '', ownPrompt: false, scopeAt: 0, scopeQueued: false, openTurn: '', seg: { ctx: 0, steps: 0 },
+    prev: NO_PREV, lastContext: 0, mainSteps: 0, mainOut: 0, baseEffort: '', rerouted: 0, lastRerouted: '', lastSwitch: '', lastEffortSwitch: '', lastQuick: '', promptText: '', turnRows: [], lastRows: [], lastStay: -1, agentType: new Map(), agentAsked: new Map(), agentSpend: new Map(), briefRun: new Map(), wastedRuns: new Set(), paneOpened: false, pasted: false, coldTimer: undefined, minuteTick: undefined, awakeSince: 0, pinging: false, gapStart: 0, doneChecked: 0, awakeStop: '', ownPrompt: false, scopeAt: 0, scopeQueued: false, openTurn: '', seg: { ctx: 0, steps: 0 },
     session: 'session', label: '', lastLedgerTurn: '', pending: [], scheduled: false, warned: false, trimmed: false, totals: { proj: EMPTY_TALLY, since: undefined }, routeModels: true, chatMode: null, sure: false, switchTurn: false,
     ask: undefined, stickyAsk: undefined, v: undefined, seenPrompt: false, samples: [], turnCount: 0, quietUntil: 0, declined: null, switching: false,
     briefs: new Map(), queue: Promise.resolve(), savedAgents: NO_AGENTS, unhappy: 0,
@@ -1347,8 +1341,8 @@ export const register: Register = on => {
     void refreshPlan($, s).catch(() => undefined)
     await $.command.register({
       name: 'route',
-      description: 'Router mode: on | off | status | board | widget | effort on|off|retest | models on|off|refresh | update claude|codex|antigravity | reload',
-      argumentHint: 'on|off|status|board|widget|effort on|effort off|effort retest|models on|models off|models refresh|update codex|reload',
+      description: 'Router mode: on | off | status | board | widget | effort on|off | models on|off|refresh | update claude|codex|antigravity | reload',
+      argumentHint: 'on|off|status|board|widget|effort on|effort off|models on|models off|models refresh|update codex|reload',
     })
     for (const [name, label] of [['codex', 'Codex (OpenAI)'], ['antigravity', 'Antigravity (Google Gemini)']] as const) {
       const roles = ROLES.map(r => { const t = s.cfg.outside[name]?.[r]; return t ? `${r}: ${t.why ?? t.family}` : '' }).filter(Boolean).join('; ')
@@ -1481,12 +1475,6 @@ export const register: Register = on => {
     if (arg === 'models on' || arg === 'models off') {
       await setRouteModels($, s, arg === 'models on')
       return { text: `Model routing ${s.routeModels ? 'on' : 'off'} for this session.` }
-    }
-    if (arg === 'effort retest') {
-      await $.store.delete('perMessage')
-      s.cleanChanges = 0
-      await update($, view, (v): RouterView => ({ ...v, perMessage: 'unknown' }))
-      return { text: 'Per-message effort status reset; the cache guard will measure it again.' }
     }
     if (arg === 'reload') {
       s.defs.clear()
