@@ -50,7 +50,7 @@ export type RouterView = {
   isOn: boolean
   autoEffort: boolean
   routeModels: boolean // subagent models and the model tip; off = effort only
-  perMessage: 'unknown' | 'ok' | 'unsupported'
+  perMessage: 'unknown' | 'ok'
   lastClass: string | null
   lastEffort: string | null
   pickerEffort: string | null // the effort the session started on (the app picker's)

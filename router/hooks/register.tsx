@@ -2,8 +2,9 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
 import type { Advice, Away, Bucket, Cache, ChatModel, Cold, Features, Hint, Mix, Plan, Switch, Tally, RouterView, TurnLog, Why } from '../types'
-import { BOARD, SWEEP, cleanupSteps, effortRow, type EffortOf, type EffortWhy, livesQuery, livesOf, type Step, type Totals, IMPORTED, addCache, bucketsOf, dayRow, isAlreadyImported, labelOf, legacySteps, run, sessionRow, spawnRow, spendOf, spendSinceQuery, totalsOf, totalsQuery, usageRow, switchRow, labelRow, moodRow, adjustRow, adjustModelRow } from './db'
+import { BOARD, SWEEP, cleanupSteps, effortRow, type EffortOf, livesQuery, livesOf, type Step, type Totals, IMPORTED, addCache, bucketsOf, dayRow, isAlreadyImported, labelOf, legacySteps, run, sessionRow, spawnRow, spendOf, spendSinceQuery, totalsOf, totalsQuery, usageRow, switchRow, labelRow, moodRow, adjustRow, adjustModelRow } from './db'
 import { type ChatMode, awakeHoursSetting, awakeSetting, compactAtSetting, everywhere, followEverywhere, forgetPrefs, keepPrefs, mayNudge, restorePrefs, savedPrefs, setAwakeHours, setEverywhere, setOwnAwake, setOwnCompactAt, setUnits, unitsSetting } from './chat-settings'
+import { decideEffort, decideModel, modeSwitches } from './decide'
 import { shield } from './guard'
 import { type SliderProps, sliderSvg } from './slider'
 import { claudeFamily } from './latest'
@@ -13,8 +14,8 @@ import {
 } from './outside'
 import {
   type Ask, AUTO, BUILTIN, DELEGATE_ID, delegateSection, wantsDelegate, CLASS_LABELS, type Config, type Usage, type SessionWindow, adviseSwitch, agentTier, autoModel, classifierPrompt, firstModel, parseSessionCheck, sessionCheckPrompt, sessionCheckSystem, classifierSystem, classifyByRules, costUsd, explicitAsk, family,
-  classifyPlan, isCacheBreak, merge, settleAnswers, readLabel, prices, rank, setPrices, turnEffort, briefHash, isHarder, needsSecondSample, spawnPick, withoutRouter,
-  type Mood, longRun, moodPrompt, moodSystem, parseMood, raiseEffort, raiseSteps, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
+  classifyPlan, isCacheBreak, merge, settleAnswers, readLabel, prices, rank, setPrices, briefHash, isHarder, needsSecondSample, spawnPick, withoutRouter,
+  type Mood, longRun, moodPrompt, moodSystem, parseMood, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
   AWAKE_HOURS, AWAKE_MIN, AWAKE_PING_MS, AWAKE_TEXT, AWAY_COMPACT, awakeNext, isNudgeReply, type Gap, GAPS_KEPT, returnCurve, nudgePays, backAtAll, writeOverRead, doneSystem, donePrompt, parseDone, COMPACT_KEEP, COMPACT_OUT, compactUsd, compactsFirst,
   cheapestPoint, compactPoints, compactTone, compactStepUsd,
   SIZED, briefPaths, bucket, sizeOf, cacheSheet, PASTE_MIN, estTokens, keepsRaw, pasteModel, pasteSystem, pastePrompt, offloaded,
@@ -289,7 +290,7 @@ async function load($: EngineInterface, s: State) {
   void flush($, s) // this project's totals for the band
   const checked = (await $.store.get('prices')) as PriceCheck | undefined
   if (checked?.table) setPrices(checked.table) // last week's check of the pricing page
-  let stored = (await $.store.get('perMessage')) as RouterView['perMessage'] | undefined
+  let stored = (await $.store.get('perMessage')) as RouterView['perMessage'] | 'unsupported' | undefined
   // only the cache guard before 0.9.26 stored "unsupported", from a single break that was mostly noise: it never cleared
   // by itself, so it is dropped and auto effort is back (owner, 2026-12-10); a pause now lives in the chat only
   if (stored === 'unsupported') { await $.store.delete('perMessage'); stored = undefined }
@@ -873,7 +874,7 @@ async function pinEffort($: EngineInterface, s: State, dir: 1 | -1) {
   const to = shiftEffort(now, dir)
   if (to === now) return void $.ui.toast(`Effort is already ${now}`)
   await setChatEffort($, s, to)
-  const breaksCache = isEffortPaused(s) || (await read($, view)).perMessage === 'unsupported'
+  const breaksCache = isEffortPaused(s)
   const price = money(rebuildUsd(s.prev.model || s.cfg.main.model, s.lastContext))
   $.ui.toast(breaksCache ? `Effort ${to} for this chat; here an effort change re-writes the cache once, about ${price}` : `Effort ${to} for this chat`)
 }
@@ -1234,10 +1235,11 @@ async function setRouteModels($: EngineInterface, s: State, isOn: boolean) {
 // This chat's routing: off, effort only, models only, or both. Kept in the store, so a restart that resumes the chat
 // and a routing.json reload (load, after another session's switch) both put it back.
 async function applyChat($: EngineInterface, s: State, mode: ChatMode) {
-  await setMode($, s, mode !== 'off')
-  if (mode === 'off') return
-  await setAutoEffort($, s, mode !== 'models')
-  await setRouteModels($, s, mode !== 'effort')
+  const m = modeSwitches(mode)
+  await setMode($, s, m.isOn)
+  if (!m.isOn) return
+  await setAutoEffort($, s, m.autoEffort)
+  await setRouteModels($, s, m.routeModels)
 }
 async function setChat($: EngineInterface, s: State, mode: ChatMode) {
   s.chatMode = mode
@@ -1672,59 +1674,40 @@ export const register: Register = on => {
   }))
 
   on('turn.step', async function* ($, e, next) {
-    let effort = e.effort
-    let why: EffortWhy = 'as-is' // why the step runs at its effort, for the ledger (efforts table)
     const probe = await $.env.get('ROUTER_PROBE_EFFORTS')
-    const isMain = e.agentId === undefined && !probe && s.cfg.mode !== 'off' && !s.headless
-    // the chat's own pick (the first prompt's, or the person's in Settings); the person's effort beats the class
+    const isMainLoop = e.agentId === undefined
+    const isMain = isMainLoop && !probe && s.cfg.mode !== 'off' && !s.headless
+    // the chat's own pick (the first prompt's, or the person's in Settings), and a model or effort named in the prompt
     const picked = isMain ? await read($, chat) : null
-    // a model or effort named in the prompt wins over everything, floors included
     const ask = isMain ? s.ask : undefined
-    const asked = ask?.model && family(ask.model) !== family(e.model) ? ask.model : undefined
-    // then the chat's model, and under it a sure quick task's one-turn move, unless the person chose the model
-    // (with no model of its own after an undo, the model before the router moved it, until the picker catches up)
-    const want = picked?.model ?? picked?.from
-    const base = want && family(want) !== family(e.model) ? want : undefined
-    // a named model always wins, also when it is the chat's own: "use opus" on an Opus chat keeps the turn on Opus (audit 2026-11-19)
-    // an aside turn (ultrathink, ultracode) keeps only the person's own picks: no router pick of the chat's model, no move
     const aside = isMain && s.aside
-    const model = ask?.model ? asked : aside && picked?.by !== 'you' ? undefined : (e.agentId === undefined && !probe && picked?.by !== 'you' ? stepModel(s, base ?? e.model) ?? base : base)
-    if (e.agentId === undefined && e.effort !== undefined) {
-      if (probe) {
-        effort = probe as typeof effort // measurement mode (evals): force one effort on the main loop
-        why = 'probe'
-      } else {
-        const v = await read($, view)
-        s.askedEffort = String(e.effort)
-        if (!s.baseEffort) {
-          s.baseEffort = String(e.effort)
-          await update($, view, (x): RouterView => ({ ...x, pickerEffort: s.baseEffort }))
-        }
-        // every second unhappy reply in this task raises it a step (effort keeps the prompt cache; a model switch would not)
-        const target = raiseEffort(turnEffort(s.lastClass, s.cfg, model ?? e.model) ?? s.cfg.main.effort, raiseSteps(s.unhappy))
-        // the starting effort is the app picker's default and gets routed; one the person changes to later (/effort, ultrathink) is theirs
-        // and stays theirs for the chat, also when they set it back to where it started (owner case 2026-11-28)
-        if (!s.aside && String(e.effort) !== s.baseEffort) s.effortMine = true // an ultrathink turn raises only its own
-        const isDefault = !s.effortMine
-        const routes = s.cfg.mode !== 'off' && !s.headless && s.cfg.autoEffort && isDefault && v.perMessage !== 'unsupported' && !isEffortPaused(s) && !s.aside && !!target && !picked?.effort
-        s.autoTarget = routes ? target : ''
-        if (routes) { effort = shiftEffort(target, s.adjust ?? 0) as typeof effort; why = s.adjust ? 'adjust' : raiseSteps(s.unhappy) > 0 ? 'unhappy' : 'class' }
+    const { model, asked, base } = decideModel({ requested: e.model, mayMove: isMainLoop && !probe, ask, picked, aside, quick: r => stepModel(s, r) })
+    if (isMainLoop && !probe && e.effort !== undefined) {
+      s.askedEffort = String(e.effort)
+      if (!s.baseEffort) {
+        s.baseEffort = String(e.effort)
+        await update($, view, (x): RouterView => ({ ...x, pickerEffort: s.baseEffort }))
       }
-    } else if (e.agentId && e.effort !== undefined && s.agentEffort.has(e.agentId)) {
-      effort = s.agentEffort.get(e.agentId) as typeof effort
-      why = 'agent'
+      // the starting effort is the app picker's default and gets routed; one the person changes to later (/effort, ultrathink) is theirs
+      // and stays theirs for the chat, also when they set it back to where it started (owner case 2026-11-28)
+      if (!s.aside && String(e.effort) !== s.baseEffort) s.effortMine = true // an ultrathink turn raises only its own
     }
-    if (picked?.effort && e.effort !== undefined && !s.aside) { effort = picked.effort as typeof effort; why = 'pick' }
-    if (ask?.effort && e.effort !== undefined) { effort = ask.effort as typeof effort; why = 'asked' }
-    // the router's own keep-awake nudge: the lowest effort (the cache stays, the reply is one word), never another model
-    if (isMain && s.pinging && e.effort !== undefined && (await read($, view)).perMessage !== 'unsupported') { effort = 'low' as typeof effort; why = 'nudge' }
+    const requested = e.effort === undefined ? undefined : String(e.effort) // a number is a thinking budget, passed on as is
+    const nudge = isMain && s.pinging // the router's own keep-awake nudge
+    // why: why the step runs at its effort, for the ledger (efforts table); decideEffort reads the raw s.aside, as before
+    const { effort: picks, why, autoTarget } = decideEffort({
+      requested, probe, isSubagent: !isMainLoop, agentEffort: e.agentId ? s.agentEffort.get(e.agentId) : undefined,
+      auto: { on: s.cfg.mode !== 'off' && !s.headless && s.cfg.autoEffort && !isEffortPaused(s), mine: !!s.effortMine, cls: s.lastClass, model: model ?? e.model, unhappy: s.unhappy, adjust: s.adjust ?? 0, cfg: s.cfg },
+      aside: s.aside, pick: picked?.effort, asked: ask?.effort, nudge,
+    })
+    if (autoTarget !== undefined) s.autoTarget = autoTarget
+    const effort = picks === requested ? e.effort : picks as typeof e.effort
     const changed = effort !== e.effort || model !== undefined
     const result = yield* next(changed ? { ...e, effort, ...(model ? { model } : {}) } : e)
     const u = result.usage
     if (!u) return result
     // with no router the step runs on the model and effort it came with, or on the person's own picks (theirs, not the
     // router's); a moved subagent on its parent's model (audit 2026-11-19: Opus was the baseline even on a Sonnet session)
-    const nudge = isMain && s.pinging
     const who = e.agentId ? (s.agentType.get(e.agentId) ?? 'agent') : nudge ? 'awake' : 'main'
     // an aside turn ran as the person set it: with no router it would have run the same
     const noRouter = aside ? { model: model ?? e.model, effort: effort as string | undefined } : {

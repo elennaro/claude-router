@@ -53,8 +53,11 @@ function. `policy.ts`, `view.ts`, `db.ts`, `outside.ts` stay as they are.
    compact point and per-chat prefs. Routing mode and the effort pick still resolve in register.tsx; they move with
    step 3, next to the effort decision. Engine rules found here: a module reads and writes only atoms declared in it,
    and `$` crosses an import only into a `function` declaration, so modules export plain functions and own their atoms.
-3. **Pure decisions out of `turn.step`.** `decideEffort` and `decideModel` with unit tests; the hook only gathers
-   inputs, calls them and records. Release after it.
+3. **Pure decisions out of `turn.step`.** Done 2026-12-10 (0.9.28): `decide.ts` holds `decideModel`, `decideEffort`
+   and `modeSwitches` (what a chat's routing mode turns on), with table tests; the hook gathers inputs, calls them and
+   records. The dead "unsupported" cache state is gone (only the start-up migration still reads it). The routing-mode
+   setters and the effort pick write the view and chat atoms, which most hooks read, so by the engine rule they move
+   with the chat-model feature in step 4.
 4. **Features out, one per commit:** keep awake, compaction, chat model, classify, agents, ledger, paste, outside
    tools.
 5. **UI split:** view model, band, panel; the press tests from step 1 must stay green unchanged.

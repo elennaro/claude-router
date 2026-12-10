@@ -4,6 +4,7 @@ import {
   BUILTIN, CLASS_LABELS, adviseSwitch, effortRank, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, compactPoints, compactTone, compactsPer100,
 } from '../hooks/policy'
 import { everywhereOf, resolveAwake } from '../hooks/chat-settings'
+import { decideEffort, decideModel, modeSwitches, type EffortIn } from '../hooks/decide'
 import { addWhy, cacheClock, minutesLeft, whoWords, whyWords, boardHtml, cacheStrength, cardLayout, hitPct, svgSize, switchCost, netWords, planFmt, planRate, savedUsd, shade, statsSvg, toneColor, withMode } from '../hooks/view'
 import { RUNNER, type Step, bucketsOf, labelOf, livesOf } from '../hooks/db'
 import { shield } from '../hooks/guard'
@@ -3907,6 +3908,55 @@ test('Settings shows Routing Everywhere off when another session turned it off, 
   expect((await panel.find({ key: 'router-global-off' }))?.props.variant).toBe('primary')
   expect((await panel.find({ key: 'router-global-on' }))?.props.variant).not.toBe('primary')
   await panel.unmount()
+})
+
+test("the step's model: a named model, then the chat's own, then a quick task's move unless the person chose; asides keep only the person's", () => {
+  const haikuQuick = () => 'haiku'
+  const none = () => undefined
+  const at = (i: Partial<Parameters<typeof decideModel>[0]>) => decideModel({ requested: 'opus', mayMove: true, aside: false, quick: none, ...i })
+  expect(at({ ask: { model: 'sonnet', sticky: false } })).toEqual({ model: 'sonnet', asked: 'sonnet', base: undefined })
+  expect(at({ ask: { model: 'opus', sticky: false }, picked: { model: 'haiku', by: 'auto' }, quick: haikuQuick }).model).toBeUndefined() // "use opus" keeps Opus
+  expect(at({ picked: { model: 'sonnet', by: 'auto' } })).toEqual({ model: 'sonnet', asked: undefined, base: 'sonnet' })
+  expect(at({ picked: { model: 'sonnet', by: 'auto' }, quick: haikuQuick }).model).toBe('haiku')
+  expect(at({ picked: { model: 'sonnet', by: 'you' }, quick: haikuQuick }).model).toBe('sonnet')
+  expect(at({ picked: { model: null, by: null, from: 'sonnet' } }).base).toBe('sonnet') // after an undo: the model before the move
+  expect(at({ picked: { model: 'opus', by: 'auto' } }).model).toBeUndefined() // the chat's own model is the step's
+  expect(at({ mayMove: false, quick: haikuQuick }).model).toBeUndefined()
+  expect(at({ aside: true, picked: { model: 'sonnet', by: 'auto' }, quick: haikuQuick }).model).toBeUndefined()
+  expect(at({ aside: true, picked: { model: 'sonnet', by: 'you' } }).model).toBe('sonnet')
+})
+
+test("the step's effort: subagent, probe or auto effort, then the chat's pick, a named effort, a nudge; each with its why", () => {
+  const cfg = { ...BUILTIN, main: { ...BUILTIN.main, effort: 'medium' } }
+  const auto = { on: true, mine: false, cls: null, model: 'opus', unhappy: 0, adjust: 0, cfg }
+  const at = (i: Partial<EffortIn>, a: Partial<EffortIn['auto']> = {}) => decideEffort({ requested: 'high', isSubagent: false, aside: false, nudge: false, ...i, auto: { ...auto, ...a } })
+  const rows: Array<[ReturnType<typeof at>, string | undefined, string, string?]> = [
+    [at({ isSubagent: true, agentEffort: 'low' }), 'low', 'agent'],
+    [at({ isSubagent: true }), 'high', 'as-is'],
+    [at({ probe: 'xhigh' }), 'xhigh', 'probe'],
+    [at({}), 'medium', 'class', 'medium'],
+    [at({}, { unhappy: 2 }), 'high', 'unhappy', 'high'],
+    [at({}, { adjust: -1 }), 'low', 'adjust', 'medium'],
+    [at({}, { on: false }), 'high', 'as-is', ''],
+    [at({}, { mine: true }), 'high', 'as-is', ''],
+    [at({ pick: 'xhigh' }), 'xhigh', 'pick', ''],
+    [at({ pick: 'xhigh', aside: true }), 'high', 'as-is', ''],
+    [at({ aside: true }), 'high', 'as-is', ''],
+    [at({}, { adjust: 1, unhappy: 2 }), 'xhigh', 'adjust', 'high'],
+    [at({ pick: 'xhigh', asked: 'low' }), 'low', 'asked', ''],
+    [at({ asked: 'max', nudge: true }), 'low', 'nudge', 'medium'],
+    [at({ requested: undefined, asked: 'max', nudge: true }), undefined, 'as-is'],
+  ]
+  for (const [d, effort, why, target] of rows) expect([d.effort, d.why, d.autoTarget]).toEqual([effort, why, target])
+})
+
+test("a chat's routing mode switches the router, auto effort and model routing", () => {
+  expect((['off', 'effort', 'models', 'both'] as const).map(modeSwitches)).toEqual([
+    { isOn: false, autoEffort: true, routeModels: true },
+    { isOn: true, autoEffort: true, routeModels: false },
+    { isOn: true, autoEffort: false, routeModels: true },
+    { isOn: true, autoEffort: true, routeModels: true },
+  ])
 })
 
 test("keep awake resolves this chat's pick over Everywhere; Everywhere's missing switches are on, training off", () => {
