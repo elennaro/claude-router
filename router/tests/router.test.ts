@@ -1222,7 +1222,7 @@ test("a model picked in the app beats the router's pick for the chat (owner case
   await band.unmount()
 })
 
-test('a model named in the prompt, in any language, drops the model tip and runs the turn on it (owner case 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
+test('a model named in the prompt drops the model tip; a model with its effort in any language only quiets it, the turn stays as it is (owner case 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const models: Array<string> = []
   const routing = JSON.stringify({ main: { model: 'sonnet', effort: 'medium' }, classes: { 'rare-hard': { model: 'fable', effort: 'xhigh', floor: true } } })
@@ -1236,7 +1236,7 @@ test('a model named in the prompt, in any language, drops the model tip and runs
   await $.prompt.submit({ text: 'Was ist Lastverteilung? Und stell das Modell auf Haiku Low um.' }) // a question, then the model in another language
   expect(await band.find({ type: 'Text', text: /fits this task better/ })).toBeFalsy()
   await step($, 'medium')
-  expect(models.at(-1)).toBe('haiku')
+  expect(models.at(-1)).not.toBe('haiku') // it may be for another session: nothing is set from it
   await band.unmount()
 })
 
@@ -1249,7 +1249,7 @@ test('a model picked in the app drops a model tip raised before it (owner case 2
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
   await $.prompt.submit({ text: 'Do a deep research of side jobs I could run online' })
   expect(await band.find({ type: 'Text', text: /Fable fits this task better/ })).toBeTruthy()
-  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'picker' })
+  await $.classic.PostModelSwitch({ from_model: 'claude-sonnet-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'sdk' }) // the desktop app's own switch
   expect(await band.find({ type: 'Text', text: /fits this task better/ })).toBeFalsy()
   await band.unmount()
 })
@@ -1283,6 +1283,35 @@ test('the band model arrows aim one family at a time and switch only from the ro
   await band.unmount()
 })
 
+test('the model arrows sit right after the effort arrows; running nudges keep their Stop ahead of them (owner pick 2026-12-10)', { timeoutMs: 30_000 }, async (engine, on) => {
+  const $ = engine as any
+  wire(on, { sent: [], nudges: [], store: new Map([['gaps', []]]), files: { '/home/.claude/routing.json': ROUTING }, read: 200_000, write: 0, ownClock: true })
+  mock.clock(on, { now: 1_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases', origin: { kind: 'composer' }, wait: false })
+  await step($, 'medium')
+  // the widths, 60 to 200 cells, where the lower part shows while the higher one does not (greedy fit allows a smaller
+  // part into the room a bigger one left, so the rule is about room: the higher part takes it first)
+  const outranked = async (higher: string, lower: string) => {
+    const bad: Array<number> = []
+    for (let w = 60; w <= 200; w += 2) {
+      const b = await $.ui.mount({ ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: w } })
+      const all = await b.drawn()
+      const has = (k: string) => JSON.stringify(all).includes(`"${k}"`)
+      if (has(lower) && !has(higher) && w >= 110) bad.push(w)
+      await b.unmount()
+    }
+    return bad
+  }
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  expect((await band.find({ key: 'router-awake' }))?.props.label).toBe('Stop nudges')
+  expect(await outranked('router-awake', 'router-aim-up')).toEqual([]) // nudges run: their Stop takes the room first
+  await band.press({ key: 'router-awake' }) // keep awake off: the model arrows go ahead of it
+  expect(await band.find({ key: 'router-aim-up' })).toBeTruthy() // at 100 cells, the owner's band
+  expect(await outranked('router-aim-up', 'router-awake')).toEqual([])
+  await band.unmount()
+})
 test('effort only: a subagent keeps its model but gets its tier effort', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const sent: Array<unknown> = []

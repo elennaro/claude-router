@@ -13,7 +13,7 @@ import {
   LIMIT_MIN, MAX_MIN, env, runAgy, runCodex, updateTool, versions,
 } from './outside'
 import {
-  type Ask, AUTO, BUILTIN, DELEGATE_ID, delegateSection, wantsDelegate, CLASS_LABELS, type Config, type Usage, type SessionWindow, adviseSwitch, agentTier, autoModel, classifierPrompt, firstModel, parseSessionCheck, sessionCheckPrompt, sessionCheckSystem, classifierSystem, classifyByRules, costUsd, explicitAsk, family,
+  type Ask, AUTO, BUILTIN, DELEGATE_ID, delegateSection, wantsDelegate, CLASS_LABELS, type Config, type Usage, type SessionWindow, adviseSwitch, agentTier, autoModel, classifierPrompt, firstModel, parseSessionCheck, sessionCheckPrompt, sessionCheckSystem, classifierSystem, classifyByRules, costUsd, explicitAsk, namesModel, family,
   classifyPlan, isCacheBreak, merge, settleAnswers, readLabel, prices, rank, setPrices, briefHash, isHarder, needsSecondSample, spawnPick, withoutRouter,
   type Mood, longRun, moodPrompt, moodSystem, parseMood, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
   AWAKE_HOURS, AWAKE_MIN, AWAKE_PING_MS, AWAKE_TEXT, AWAY_COMPACT, awakeNext, isNudgeReply, type Gap, GAPS_KEPT, returnCurve, nudgePays, backAtAll, writeOverRead, doneSystem, donePrompt, parseDone, COMPACT_KEEP, COMPACT_OUT, compactUsd, compactsFirst,
@@ -1610,8 +1610,9 @@ export const register: Register = on => {
       await update($, chat, (c): ChatModel => ({ ...c, model: null, by: null }))
     }
     // a model named in the prompt is the owner's word: no model tip this turn, and an old one goes (owner case 2026-12-10)
-    if (s.ask?.model) { await update($, hint, () => null); await update($, advice, () => null) }
-    if (cls && s.routeModels && !s.ask?.model) await suggest($, s, cls)
+    const choosesModel = Boolean(s.ask?.model) || namesModel(e.text)
+    if (choosesModel) { await update($, hint, () => null); await update($, advice, () => null) }
+    if (cls && s.routeModels && !choosesModel) await suggest($, s, cls)
     else if (cls) s.lastClass = cls // effort-only: the class still sets the effort, with no model tip
     else if (cls === null) s.lastClass = null // a new task with no class: back to the default effort
     if (felt === 'unhappy' && s.unhappy === 4 && s.routeModels) await unhappyTip($, s) // once per task, even after an earlier tip or Not now: a new reason
@@ -1888,9 +1889,12 @@ export const register: Register = on => {
     // an effort named in the prompt wins over all of these, so it is what shows (settings table 2026-12-10)
     const shownEffort = !f.v.isOn ? '' : s.ask?.effort ?? (s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ownEffort(s, picked))
     const arrowsPart: BandPart = { key: 'arrows', forms: shownEffort ? [EFFORT_ARROWS] : [], button: true }
-    // the model arrows (owner ask 2026-12-10): drawn only beside the effort arrows (shown.arrows), so they come later in the order
+    // the model arrows right after the effort arrows (owner pick 2026-12-10); they cost more, so they never show without them
     const modelPart: BandPart = { key: 'models', forms: shownEffort ? [MODEL_ARROWS] : [], button: true }
     const awakePart: BandPart = { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true }
+    // running nudges keep their Stop ahead of the model arrows (owner 2026-11-29, 2026-12-09); Keep awake gives way to them
+    const modelsEarly = f.chatAwake ? [] : [modelPart]
+    const modelsLate = f.chatAwake ? [modelPart] : []
     const runModel = f.main?.model ?? s.cfg.main.model
     const lead = f.v.isOn ? `● ${f.now}` : `● Router off ${f.where}`
     const shown = bandFit(e.props.bodyColumns, e.surface === 'desktop', [
@@ -1902,15 +1906,14 @@ export const register: Register = on => {
       { key: 'settings', forms: ['Settings'], button: true, required: true },
       // the effort arrows: two 1-cell buttons 2 cells off the effort, in place of the lead's ' (auto)'; on the desktop that
       // nets about one 4-character button (its padding is the most of it)
-      ...(!canNudge ? [arrowsPart] : idle ? [awakePart, arrowsPart] : [arrowsPart, awakePart]),
+      ...(!canNudge ? [arrowsPart, ...modelsEarly] : idle ? [awakePart, arrowsPart, modelPart] : [arrowsPart, ...modelsEarly, awakePart, ...modelsLate]),
       // owner 2026-11-29: Stop router gives way first (it is also Settings > This chat > Routing), so Stop nudges stays
       { key: 'power', forms: [power], button: true },
       { key: 'board', forms: ['Board'], button: true },
       { key: 'switches', forms: f.feats.labels ? ['Switches'] : [], button: true },
       // a chat too small to nudge yet: its switch only where nothing else needs the room
-      ...(canNudge ? [] : [awakePart]),
+      ...(canNudge ? [] : [awakePart, ...modelsLate]),
       { key: 'cache', forms: !f.v.isOn || left === undefined ? ['Cache'] : left === 0 ? ['Cache expired'] : [`Cache ${K} · ${left} min left`, `Cache · ${left} min left`, 'Cache'], button: true, required: true },
-      modelPart, // after every part the owner placed: on a narrow band Settings > Move does the same
       { key: 'hit', forms: f.v.isOn && f.hit !== undefined ? [`hit ${f.hit}%`] : [] },
     ])
     const cacheLabel = shown.cache!
