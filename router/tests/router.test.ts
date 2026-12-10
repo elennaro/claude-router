@@ -3821,6 +3821,32 @@ for (const everywhere of [true, false]) {
   }
 }
 
+test('panel buttons do what they say: Board writes and opens the page, the widget opens in the rail, Back to Claude Code clears settings.json, Re-check runs the version check', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const argv: Array<Array<string>> = []
+  const opened: Array<any> = []
+  const store = new Map<string, unknown>()
+  const files: Record<string, string> = { '/home/.claude/settings.json': JSON.stringify({ theme: 'dark', autoCompactWindow: 150_000 }) }
+  wire(on, { sent: [], argv, opened, store, files, engineAt: 150_000, tokens: 5_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('ui.close', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  await panel.press({ key: 'router-panel-board' })
+  expect(files['/home/.claude/router/board.html']).toContain('<html')
+  expect(argv.some(a => /explorer|open/.test(a[0]!) && a.at(-1)!.replace(/\\/g, '/').endsWith('board.html'))).toBe(true)
+  await panel.press({ key: 'router-tab-settings' })
+  await panel.press({ key: 'router-widget' })
+  expect(store.get('widget')).toBe(true)
+  expect(opened.some(o => o.placement === 'widget')).toBe(true)
+  await panel.press({ key: 'router-compact-default-clear' })
+  expect(JSON.parse(files['/home/.claude/settings.json']!)).toEqual({ theme: 'dark' })
+  const before = argv.length
+  await panel.press({ key: 'router-recheck' })
+  expect(argv.length).toBeGreaterThan(before)
+  await panel.unmount()
+})
+
 // Effort, by precedence: words in the prompt > this chat's pick > the picker moved by you > auto (the task's class).
 // Each row: what is set, then the effort the next request runs at and the effort the band shows between its arrows.
 const REVIEW = 'please review this PR for bugs and missing edge cases'
