@@ -9,7 +9,7 @@ A Claude Code plugin that picks the model and effort for every turn, subagent an
 - **Fable is never picked automatically**: it is only ever offered, and you decide.
 - **Your words win**: "use sonnet", "high effort", "think harder" beat every rule.
 
-What it buys, measured on 283 real-work cases ([evals/README.md](evals/README.md)): answers judged 15.6% better than always running Opus medium, for about 1.2× its spend. It spends more where that pays off, and moves work to Sonnet only where Sonnet's answers passed the person's checklist as often as Opus medium's did. It is a quality router first, not a savings tool.
+What it buys, measured on 283 real-work cases ([evals/README.md](evals/README.md)): answers judged 15.0% better than always running Opus medium, for about 1.17× its spend. It spends more where that pays off, and moves work to Sonnet only where Sonnet's answers passed the person's checklist as often as Opus medium's did. It is a quality router first, not a savings tool.
 
 ## Install
 

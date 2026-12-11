@@ -1,6 +1,6 @@
 # router
 
-Router mode for Claude Code: each turn, subagent and outside-agent call gets a fitting model and effort: more effort where the work needs it (production-code investigation always Opus high), Sonnet for chats that open with a message, translation, lookup, long read, data or test task, Sonnet high for subagents on defined tasks, Haiku for lookups inside subagents, and never a tier below what the work needs. In the evals: answers 15.6% better than always Opus medium, at about 1.2× its spend.
+Router mode for Claude Code: each turn, subagent and outside-agent call gets a fitting model and effort: more effort where the work needs it (production-code investigation always Opus high), Sonnet for chats that open with a message, translation, lookup, long read, data or test task, Sonnet high for subagents on defined tasks, Haiku for lookups inside subagents, and never a tier below what the work needs. In the evals: answers 15.0% better than always Opus medium, at about 1.17× its spend.
 
 In real use (the author's first 8 days, 2026-11-18 to 25): 1.7% more spend than no router, with the ledger 2% from Claude Code's own transcripts. The goal is to get below the baseline at the same quality, by tuning which effort raises pay. The ledger now records each one (0.9.0).
 
@@ -28,6 +28,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.35** Critique and architecture turns run at medium effort instead of high. 17 days of live use showed these two raises cost the most extra, and two evals found high no better than medium for them. Subagent reviews stay on Opus high. Replay: spend 117% of always-Opus-medium (was 122%), quality +15.0% (was +15.6%, within noise).
 - **0.9.34** The one-time import of 0.2's JSON ledger is gone (0.2 is long retired; its old `~/.claude/router/ledger` folder can be deleted by hand if it is still there). Five unused eval scripts removed.
 - **0.9.33** The held effort during a cache pause never drops below what the task needs (a review or security task keeps its floor), holds only on the model whose cache it protects, and stops when auto effort is off. The arrow's reason card is drawn last in the row, so nothing paints over it. A model arrow's pending switch is no longer dropped by the router's own model sync. `/route` lists every command it takes. Cleanup: one source for the feature defaults and the classifier cut.
 - **0.9.32** Band arrows never vanish. One that can't act right now stays in place, grey, and says why while the pointer is on it: already the lowest or highest, no effort yet, set by your prompt, held so the cache isn't rewritten, or the last turn ran on another model. When two effort changes have broken the cache, the effort that last ran is held for 20 steps (it used to fall back to the picker's effort, a third rewrite). The band names the model that ran. On a narrow band the saving gives way before the arrows. /clear ends an effort pause. Desktop buttons are measured with less padding, so more fits.

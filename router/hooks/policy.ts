@@ -60,8 +60,10 @@ export const BUILTIN: Config = {
     'code-review': { model: 'opus', effort: 'high', why: 'review a PR, diff or branch for bugs and missing cases (not creative critique)' },
     math: { model: 'opus', why: 'proofs, derivations, probability, quantitative reasoning' },
     structure: { model: 'opus', effort: 'high', floor: true, why: 'long-form outline, story arc, cross-section consistency' },
-    critique: { model: 'opus', effort: 'high', floor: true, why: 'judge hard-to-judge work: images, video, writing, other agents\' output' },
-    architecture: { model: 'opus', effort: 'high', floor: true, why: 'system design, plans, ADRs, cross-module refactors' },
+    // critique and architecture: medium in the main chat, since high beat medium in neither the class measure nor the precedent table, and cost the most extra live (2026-12-11).
+    // A subagent "review" is mostly a code review, which stays on Opus high (rule 7).
+    critique: { model: 'opus', floor: true, sub: { model: 'opus', effort: 'high' }, why: 'judge hard-to-judge work: images, video, writing, other agents\' output' },
+    architecture: { model: 'opus', floor: true, why: 'system design, plans, ADRs, cross-module refactors' },
     'security-review': { model: 'opus', effort: 'high', floor: true, why: 'security review, vulnerabilities, threat model; misses are costly' },
     'final-copy': { model: 'fable', effort: 'high', floor: true, why: 'public copy an audience sees or hears: posts, ads, landing pages, newsletters, scripts, voice-over. Not a note to one person; Opus high, with a Fable button' },
     'brand-visual': { model: 'fable', effort: 'high', floor: true, why: 'brand guidelines, logo use, scene and composition direction; Opus high, with a Fable button' },

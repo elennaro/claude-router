@@ -108,6 +108,16 @@ test('floor classes never drop effort below the main default', { timeoutMs: 20_0
   expect(turnEffort('critique', CFG, 'claude-sonnet-5-5')).toBe('high')
 })
 
+test('critique and architecture run at the default effort, while the measured raises stay high (live ledger 2026-12-11)', { timeoutMs: 20_000 }, async () => {
+  for (const cls of ['critique', 'architecture']) {
+    expect(turnEffort(cls, BUILTIN, 'claude-opus-5-5')).toBe(undefined)
+    expect(BUILTIN.classes[cls]?.floor).toBe(true) // still never routed below the default
+  }
+  expect(BUILTIN.classes['critique']?.sub).toEqual({ model: 'opus', effort: 'high' }) // a subagent review stays on Opus high
+  for (const cls of ['debugging', 'devops-config']) expect(turnEffort(cls, BUILTIN, 'claude-opus-5-5')).toBe('high')
+  expect(turnEffort('rare-hard', BUILTIN, 'claude-opus-5-5')).toBe('xhigh')
+})
+
 test('on Fable a class effort of high or more runs one step lower', { timeoutMs: 20_000 }, async () => {
   expect(turnEffort('final-copy', BUILTIN, 'claude-opus-5-5')).toBe('high')
   expect(turnEffort('final-copy', BUILTIN, 'claude-fable-5-2')).toBe('medium')
