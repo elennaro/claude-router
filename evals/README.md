@@ -163,6 +163,8 @@ A table for grading a router pick, or training a second-stage picker, at no furt
 
 Run: `node precedents.mjs select`, then `DRY=1 node precedents.mjs` (free, the estimate), then `node docker.mjs precedents.mjs [limit]` (paid; first checks that the API key, not a subscription, is billed, and refuses a cap that would take the whole table past $99). Rows: `node precedents.mjs rows`. Self-check: `node precedents.test.mjs`.
 
+Checklist grading of the table: `node accept.mjs` grades each answer alone against a checklist written from the request (`ACCEPT_IDS`, `ACCEPT_GRADER`, `DRY=1` for the estimate; see the file's header). Pilot: Sonnet agrees with the Opus judge 86%, Haiku 79%. The full run waits for the owner's pick.
+
 ## Reading the numbers
 
 One case is about 1-1.5 points. A gate missed by less than one case is re-run once before it counts as a fail. Reports list every failing case with its runs, so a fix can go after the cause, not the number.
