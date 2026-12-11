@@ -97,10 +97,6 @@ export function labelOf(text: string, max = 60): string {
     .trim()
 }
 
-// The marker that makes the 0.2 import happen once: the batch that inserts it second fails and rolls back.
-export const IMPORTED: Step = { sql: `INSERT INTO meta VALUES ('legacy-import')` }
-export const isAlreadyImported = (err: unknown) => /UNIQUE constraint failed: meta/.test(String(err))
-
 // ---- writes: every one adds to its row ----
 
 export const sessionRow = (session: string, project: string, label: string): Step => ({
@@ -184,19 +180,6 @@ export const spawnRow = (day: string, session: string, type: string, routed: num
   sql: `INSERT INTO spawns VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (day, session, type) DO UPDATE SET runs = runs + excluded.runs, routed = routed + excluded.routed, respawned = respawned + excluded.respawned`,
   params: [day, session, type, runs, routed, respawned],
 })
-
-// ---- 0.2's ledger: one JSON file per session per day ----
-
-// One old file as rows. It kept spend per model only (chat and classifier mixed), so it goes in as 'main';
-// its per-agent spend had no model and stays out (the per-model totals already hold it).
-export function legacySteps(b: Bucket): Array<Step> {
-  return [
-    sessionRow(b.session, b.project, labelOf(String(b.label ?? ''))),
-    dayRow(b.day, b.session, b.turns ?? 0, b.first, b.last),
-    ...Object.entries(b.byModel ?? {}).map(([m, x]) => usageRow(b.day, b.session, 'main', m, x.usd, x.base, Math.max(0, x.usd - x.base), x.steps)),
-    ...Object.entries(b.agents ?? {}).map(([t, a]) => spawnRow(b.day, b.session, t, a.routed, a.respawned, a.runs)),
-  ]
-}
 
 // ---- reads ----
 

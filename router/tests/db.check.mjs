@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { BOARD, IMPORTED, SWEEP, bucketsOf, dayRow, isAlreadyImported, paths, run, sessionRow, spawnRow, totalsOf, totalsQuery, usageRow, livesOf, livesQuery, spendOf, spendSinceQuery, effortRow, cleanupSteps, EFFORTS_DAYS, switchRow, labelRow, moodRow } from '../hooks/db.ts'
+import { BOARD, SWEEP, bucketsOf, dayRow, paths, run, sessionRow, spawnRow, totalsOf, totalsQuery, usageRow, livesOf, livesQuery, spendOf, spendSinceQuery, effortRow, cleanupSteps, EFFORTS_DAYS, switchRow, labelRow, moodRow } from '../hooks/db.ts'
 
 const home = mkdtempSync(join(tmpdir(), 'router-db-'))
 const old = mkdtempSync(join(tmpdir(), 'router-db-0.4-'))
@@ -63,13 +63,6 @@ try {
   // a bad statement rolls the whole batch back
   await assert.rejects(run($, home, [usageRow(day, 's1', 'main', 'opus', 100, 100, 0), { sql: 'INSERT INTO nope VALUES (1)' }]))
   assert.equal(totalsOf(await run($, home, totalsQuery('proj'))).proj.actualUsd, 1.61)
-
-  // the 0.2 import goes in once: a second batch with the marker rolls back whole
-  await run($, home, [IMPORTED, usageRow(day, 'old', 'main', 'opus', 1, 1, 0)])
-  const again = await run($, home, [IMPORTED, usageRow(day, 'old', 'main', 'opus', 1, 1, 0)]).catch(e => e)
-  assert.equal(isAlreadyImported(again), true)
-  const kept = await run($, home, [{ sql: "SELECT usd FROM usage WHERE session = 'old'", all: true }])
-  assert.equal(kept[0][0].usd, 1)
 
   // a batch big enough to arrive in several stdin chunks keeps every non-ASCII character
   const many = Array.from({ length: 3000 }, (_, i) => sessionRow(`ru-${i}`, 'проект', `запрос номер ${i}: почему база падает`))

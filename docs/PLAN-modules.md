@@ -34,7 +34,7 @@ commit, and is reviewed by `router-reviewer` against that skill before the next 
 | `compaction.ts` | compacting: now, at the chat's own point, the engine's window | `compactChat`, `autoCompact`, `setCompactAt`, `setDefaultWindow`, `session.compact` hook |
 | `classify.ts` | task class: rules, Haiku samples, mood, session check, tips | `haiku`, `classify`, `mood`, `sessionCheck`, `suggest`, `unhappyTip`, `prompt.submit` body |
 | `agents.ts` | subagent routing and its memory across restarts | `agent.spawn` hook, `briefClass`, `definition`, `agentMemory`, `keepAgents`, `restoreAgents` |
-| `ledger.ts` | spend rows and savings (on top of `db.ts`) | `stamp`, `later`, `flush`, `record`, `bookSaving`, `takeBack`, `countAgent`, `logSwitch`, `rateSwitch`, `importLegacy` |
+| `ledger.ts` | spend rows and savings (on top of `db.ts`) | `stamp`, `later`, `flush`, `record`, `bookSaving`, `takeBack`, `countAgent`, `logSwitch`, `rateSwitch` |
 | `paste.ts` | big pastes read by a cheaper model | `offload`, `namedBytes`, `sweep` |
 | `outside-tools.ts` | the Codex and Antigravity tools | `answer`, `refreshTools`, `runUpdate` |
 | `band.tsx`, `panel.tsx` | drawing only, from a view model; a press calls a module's action | the `ui.render` hooks |

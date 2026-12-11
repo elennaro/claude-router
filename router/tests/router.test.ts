@@ -1401,36 +1401,6 @@ test("a subagent the router moved to Haiku is measured against its parent's mode
   expect(Number(row[6]) / Number(row[5]) > 4).toBe(true) // Opus prices are 5x Haiku's; a Haiku baseline would give about 1
 })
 
-test("0.2's JSON ledger is read into router.db once; a damaged file is skipped, a failed run tries again", { timeoutMs: 20_000 }, async (engine, on) => {
-  const $ = engine as any // the test engine fills origin, wait and the other session-set fields
-  const old = { day: '2026-11-17', project: 'proj', session: 'old-1', label: '<system-reminder>x</system-reminder>Fix the parser', first: 5, last: 9, turns: 3, byModel: { opus: { usd: 2, base: 2, steps: 7 } }, agents: { Explore: { runs: 2, routed: 1, respawned: 0, usd: 0.1, base: 0.2 } } }
-  const files: Record<string, string> = {
-    '/home/.claude/routing.json': ROUTING,
-    '/home/.claude/router/ledger/2026-11-17/old-1.json': JSON.stringify(old),
-    '/home/.claude/router/ledger/2026-11-17/broken.json': '{ not json',
-  }
-  const opts = { sent: [], files, batches: [] as Array<Array<Step>>, store: new Map<string, unknown>(), runFails: true }
-  wire(on, opts)
-  on('ui.toast', () => ({ value: undefined }))
-  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
-  await end($)
-  expect(opts.store.get('ledgerImported')).toBeUndefined() // node failed: nothing marked done
-
-  opts.runFails = false
-  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
-  await end($)
-  expect(opts.store.get('ledgerImported')).toBe(true)
-  expect(rows(opts.batches, 'sessions')[0]).toEqual(['old-1', 'proj', 'Fix the parser'])
-  expect(rows(opts.batches, 'days')[0]).toEqual(['2026-11-17', 'old-1', 3, 5, 9])
-  expect(rows(opts.batches, 'usage')[0]).toEqual(['2026-11-17', 'old-1', 'main', 'opus', 7, 2, 2, 0, 0, 0, 0]) // 0.2 kept no prompt tokens
-  expect(rows(opts.batches, 'spawns')[0]).toEqual(['2026-11-17', 'old-1', 'Explore', 2, 1, 0])
-
-  const before = opts.batches.length
-  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
-  await end($)
-  expect(rows(opts.batches.slice(before), 'usage')).toEqual([]) // never twice
-})
-
 test('a failed save keeps the rows for the next batch and warns once', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any // the test engine fills origin, wait and the other session-set fields
   const toasts: Array<string> = []

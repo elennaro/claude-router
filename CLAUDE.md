@@ -34,7 +34,7 @@ A Claude Code plugin (a "mod": a TypeScript hooks module the engine loads) that 
 
 ## Rules
 
-1. **Self-sufficient.** No absolute paths, user names or machine-specific folders in code, docs or tests. Paths come from `$.env` (`USERPROFILE`/`HOME`) at run time. Defaults go in `BUILTIN`. Data migrations from older versions belong in the plugin (see `importLegacy`), never in a one-off script.
+1. **Self-sufficient.** No absolute paths, user names or machine-specific folders in code, docs or tests. Paths come from `$.env` (`USERPROFILE`/`HOME`) at run time. Defaults go in `BUILTIN`. Data migrations from older versions belong in the plugin, never in a one-off script.
 2. **Mod limits.** No Node or DOM inside the module; `$.fs` has no delete or append; `$.process.run` takes an argv with no shell. Never build a command through `cmd /c` or `sh -c` with user data.
 3. **Tests prove behaviour.** New logic gets a test, and a few deliberate mutations (break the code, see a test fail, restore). A surviving mutation means a missing test.
 4. **Smallest complete change.** No options, layers or "for later" code nobody asked for. A known limit gets a `shortcut: <limit>, <when to upgrade>` comment.

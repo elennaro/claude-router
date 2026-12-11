@@ -1,8 +1,8 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
-import type { Advice, Away, Bucket, Cache, ChatModel, Cold, Features, Hint, Mix, Plan, Switch, Tally, RouterView, TurnLog, Why } from '../types'
-import { BOARD, SWEEP, cleanupSteps, effortRow, type EffortOf, livesQuery, livesOf, type Step, type Totals, IMPORTED, addCache, bucketsOf, dayRow, isAlreadyImported, labelOf, legacySteps, run, sessionRow, spawnRow, spendOf, spendSinceQuery, totalsOf, totalsQuery, usageRow, switchRow, labelRow, moodRow, adjustRow, adjustModelRow } from './db'
+import type { Advice, Away, Cache, ChatModel, Cold, Features, Hint, Mix, Plan, Switch, Tally, RouterView, TurnLog, Why } from '../types'
+import { BOARD, SWEEP, cleanupSteps, effortRow, type EffortOf, livesQuery, livesOf, type Step, type Totals, addCache, bucketsOf, dayRow, labelOf, run, sessionRow, spawnRow, spendOf, spendSinceQuery, totalsOf, totalsQuery, usageRow, switchRow, labelRow, moodRow, adjustRow, adjustModelRow } from './db'
 import { type ChatMode, awakeHoursSetting, awakeSetting, compactAtSetting, everywhere, followEverywhere, forgetPrefs, keepPrefs, mayNudge, restorePrefs, savedPrefs, setAwakeHours, setEverywhere, setOwnAwake, setOwnCompactAt, setUnits, unitsSetting } from './chat-settings'
 import { decideEffort, decideModel, modeSwitches } from './decide'
 import { shield } from './guard'
@@ -290,10 +290,6 @@ async function load($: EngineInterface, s: State) {
   const m = { global: typeof g?.mode === 'string' ? g.mode : null, project: typeof p?.mode === 'string' ? p.mode : null, isProject: s.root.toLowerCase() !== s.home.toLowerCase() }
   await update($, modes, () => m)
   s.session = await $.session.id().catch(() => s.session)
-  // shortcut: 0.2's store totals, now in router.db; drop this once no 0.2 install is left
-  const old = (await $.store.get('projects')) as Array<string> | undefined
-  if (old) { for (const k of [...old.map(n => `tally:${n}`), 'projects', 'ledgerSince']) await $.store.delete(k) }
-  void importLegacy($, s).catch(() => undefined) // a failed import tries again next session
   void flush($, s) // this project's totals for the band
   const checked = (await $.store.get('prices')) as PriceCheck | undefined
   if (checked?.table) setPrices(checked.table) // last week's check of the pricing page
@@ -362,27 +358,6 @@ function flush($: EngineInterface, s: State) {
       s.warned = true
     }
     await keepAgents($, s)
-  })
-}
-
-// 0.2 kept the ledger as JSON files, one per session per day: read them into router.db once, in one transaction.
-// shortcut: a mod cannot delete files, so the old folder stays (the README says it can go); drop once no 0.2 install is left
-function importLegacy($: EngineInterface, s: State) {
-  return serial(s, async () => {
-    if (await $.store.get('ledgerImported')) return
-    const dir = `${s.home}/.claude/router/ledger`
-    const steps: Array<Step> = []
-    for (const day of await $.fs.list(dir).catch(() => [])) {
-      if (day.kind !== 'dir') continue
-      for (const f of await $.fs.list(`${dir}/${day.name}`).catch(() => [])) {
-        if (f.kind !== 'file' || !f.name.endsWith('.json')) continue
-        const b = await $.fs.read(`${dir}/${day.name}/${f.name}`).then(t => JSON.parse(String(t)) as Bucket).catch(() => undefined)
-        if (b?.byModel && typeof b.day === 'string' && typeof b.session === 'string') steps.push(...legacySteps(b)) // a damaged file is skipped
-      }
-    }
-    // several sessions can start at once after an update: the marker row lets only one batch through (audit 2026-11-19)
-    if (steps.length) await run($, s.home, [IMPORTED, ...steps]).catch(err => { if (!isAlreadyImported(err)) throw err })
-    await $.store.set('ledgerImported', true)
   })
 }
 
