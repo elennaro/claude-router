@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { BUILTIN, merge } from '../router/hooks/policy.ts'
+import { BUILTIN, RANK, merge } from '../router/hooks/policy.ts'
 
 export const ROOT = dirname(fileURLToPath(import.meta.url))
 export const WORK = join(ROOT, 'work') // private, gitignored: mined prompts, raw answers, spend
@@ -122,7 +122,7 @@ export async function pool(items, n, fn) {
 }
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max']
-export const RANK = { haiku: 1, sonnet: 2, opus: 3, fable: 4 }
+export { RANK }
 
 // false-cheap / match / false-dear between what the router sent and the needed tier. Any step below the need is
 // false cheap (the label is already the cheapest tier that held); one effort step above it is still a match.

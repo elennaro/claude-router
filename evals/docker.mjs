@@ -79,6 +79,6 @@ function main() {
 if (process.argv[2] === '--self-test') {
   const throws = v => { try { capFor(v); return false } catch { return true } }
   if (capFor(undefined) !== 10 || capFor('') !== 10 || capFor('5') !== 5 || capFor('50') !== 50 || !throws('51') || !throws('0') || !throws('abc')) throw new Error('self-test: cap rules')
-  if (!looksLikeKey('sk-ant-api03-' + 'x'.repeat(40)) || looksLikeKey('cd F:\\work\\claude-router\\plugin\\evals; node docker.mjs paste/run.mjs --x') || looksLikeKey('sk-proj-' + 'x'.repeat(40)) || looksLikeKey('task-ant-' + 'x'.repeat(40)) || looksLikeKey('')) throw new Error('self-test: key check')
+  if (!looksLikeKey('sk-ant-api03-' + 'x'.repeat(40)) || looksLikeKey('cd C:\\proj\\evals; node docker.mjs paste/run.mjs --x') || looksLikeKey('sk-proj-' + 'x'.repeat(40)) || looksLikeKey('task-ant-' + 'x'.repeat(40)) || looksLikeKey('')) throw new Error('self-test: key check')
   console.log('docker runner self-test: ok')
 } else if (process.argv[1]?.replace(/\\/g, '/').endsWith('evals/docker.mjs')) main()

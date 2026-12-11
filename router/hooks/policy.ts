@@ -27,7 +27,7 @@ export const BUILTIN: Config = {
   mode: 'on',
   main: { model: 'opus', effort: 'medium' },
   autoEffort: true,
-  classifier: { model: 'haiku' },
+  classifier: { model: 'haiku', passAt: 0.7 },
   // 2026-11-19 subagent eval: two labelers put most defined-task briefs at Sonnet high, and the tool loop passed Sonnet
   // on every repo task at about 40% of Opus's cost. Moved runs 22% -> 51%, false cheap unchanged.
   subagent: { model: 'sonnet', effort: 'high' },
@@ -210,7 +210,7 @@ export function parseJev(reply: string, labels: string[], passAt: number): strin
 export const UNSURE_STRONG_AT = 0.5
 export function readLabel(reply: string, labels: string[], cfg: Config): { cls: string | null; sure: boolean } {
   const unsure = parseJev(reply, labels, UNSURE_STRONG_AT)
-  const cls = parseJev(reply, labels, cfg.classifier.passAt ?? 0.7) ?? (isStrong(unsure, cfg) ? unsure! : null)
+  const cls = parseJev(reply, labels, cfg.classifier.passAt ?? BUILTIN.classifier.passAt!) ?? (isStrong(unsure, cfg) ? unsure! : null)
   return { cls, sure: parseJev(reply, labels, 0.85) !== undefined }
 }
 
@@ -261,7 +261,7 @@ export function isContinuation(text: string): boolean {
   return t.length < 12 || /^(yes|yep|ok|okay|sure|go on|go ahead|continue|do it|now|and|also|then|but|great|thanks|fix it)(?!\w)/i.test(t)
 }
 
-const RANK: Record<string, number> = { haiku: 1, sonnet: 2, opus: 3, fable: 4 }
+export const RANK: Record<string, number> = { haiku: 1, sonnet: 2, opus: 3, fable: 4 }
 export function family(model: string): string {
   const m = model.toLowerCase()
   return Object.keys(RANK).find(f => m.includes(f)) ?? m
@@ -543,6 +543,7 @@ export function adviseSwitch(samples: Array<SessionVerdict | undefined>, current
 
 // API-equivalent prices per million tokens (platform.claude.com models overview, 2026-11).
 // Haiku's entries are its <=100K-prompt price; costUsd applies the 5x rate above that. Cache write is 1.25x input.
+// bin/check-savings.mjs keeps its own price table on purpose: it re-counts spend independently to cross-check this one.
 export const BUILTIN_PRICE: Record<string, [number, number, number]> = {
   haiku: [0.1, 0.5, 0.01],
   sonnet: [2, 10, 0.1],

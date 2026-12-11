@@ -846,7 +846,7 @@ async function pickModel($: EngineInterface, s: State, v: string) {
 // request (an effort change keeps the cache); auto stays on, and a new task starts on auto again. With Training on, this
 // prompt's row says the router's effort was wrong and which way, for the classifier to learn from.
 async function adjustEffort($: EngineInterface, s: State, dir: 1 | -1) {
-  if (effortLock(s, '_')) return // the band draws the arrows off with the reason; a press can't change it now
+  if (effortLock(s, '_', await chatModel($))) return // the band draws the arrows off with the reason; a press can't change it now
   const pick = s.autoTarget
   if (!pick) return pinEffort($, s, dir)
   const now = shiftEffort(pick, s.adjust ?? 0)
@@ -879,10 +879,10 @@ async function pinEffort($: EngineInterface, s: State, dir: 1 | -1) {
 }
 // Why both effort arrows are off now, '' when they work (owner ask 2026-12-10: a control that can't act stays in place,
 // grey, and says why on hover). Paused: a change now would rewrite the cache, which the pause exists to avoid.
-function effortLock(s: State, shown: string): string {
+function effortLock(s: State, shown: string, model: string): string {
   if (!shown) return 'No effort yet: it shows after the first answer'
   if (s.ask?.effort) return 'Set by your prompt'
-  if (isEffortPaused(s)) return `Held ${(s.effortPausedUntil ?? 0) - s.mainSteps} more steps: a change now rewrites the cache (${money(rebuildUsd(s.prev.model || s.cfg.main.model, s.lastContext))})`
+  if (heldEffort(s, model)) return `Held ${(s.effortPausedUntil ?? 0) - s.mainSteps} more steps: a change now rewrites the cache (${money(rebuildUsd(s.prev.model || s.cfg.main.model, s.lastContext))})`
   return ''
 }
 
@@ -1293,6 +1293,10 @@ async function restoreChat($: EngineInterface, s: State) {
 const BREAKS_PAUSE = 2
 const EFFORT_PAUSE_STEPS = 20
 const isEffortPaused = (s: State) => s.mainSteps < (s.effortPausedUntil ?? 0)
+// The effort the pause holds for a main step on this model: the one that last ran, while auto effort is on and the cache
+// it protects is on the same model (a model switch rewrites it anyway); undefined when nothing is held (review 2026-12-11)
+const heldEffort = (s: State, model: string) =>
+  s.cfg.mode !== 'off' && s.cfg.autoEffort && isEffortPaused(s) && s.prev.effort && s.prev.model === family(model) ? s.prev.effort : undefined
 async function guardCache($: EngineInterface, s: State, sent: string, read0: number, written: number, now: number, model: string) {
   if (s.prev.effort && s.prev.model === family(model) && sent !== s.prev.effort) {
     const broke = isCacheBreak(s.prev.read, read0, now - s.prev.at)
@@ -1369,7 +1373,7 @@ export const register: Register = on => {
     await $.command.register({
       name: 'route',
       description: 'Router mode: on | off | status | board | widget | effort on|off | models on|off|refresh | update claude|codex|antigravity | reload',
-      argumentHint: 'on|off|status|board|widget|effort on|effort off|models on|models off|models refresh|update codex|reload',
+      argumentHint: 'on|off|status|board|widget|effort on|effort off|models on|models off|models refresh|cache|stats|settings|update claude|update codex|update antigravity|reload',
     })
     for (const [name, label] of [['codex', 'Codex (OpenAI)'], ['antigravity', 'Antigravity (Google Gemini)']] as const) {
       const roles = ROLES.map(r => { const t = s.cfg.outside[name]?.[r]; return t ? `${r}: ${t.why ?? t.family}` : '' }).filter(Boolean).join('; ')
@@ -1449,7 +1453,7 @@ export const register: Register = on => {
   // (owner cases 2026-11-27, 2026-11-28); the router's own /model (syncPicker) and a fallback or resume are not a pick
   on('classic.PostModelSwitch', async ($, e, next) => shield($, e, next, async go => {
     const isOwn = !!s.ownSwitch && family(e.to_model) === s.ownSwitch
-    if (!e.agent_id) s.modelAim = undefined // the chat's model changed: an aim from the old one is moot
+    if (!e.agent_id && family(e.to_model) !== family(e.from_model)) s.modelAim = undefined // an aim from the old model is moot
     if (isOwn) { s.ownSwitch = undefined; s.baseEffort = '' } // the switch may reset the picker's effort: learn its default again
     else if (!e.agent_id && e.source !== 'auto' && e.source !== 'resume') {
       await update($, chat, (c): ChatModel => ({ ...c, model: null, by: 'you', routed: false, from: null }))
@@ -1722,7 +1726,7 @@ export const register: Register = on => {
     const { effort: picks, why, autoTarget } = decideEffort({
       requested, probe, isSubagent: !isMainLoop, agentEffort: e.agentId ? s.agentEffort.get(e.agentId) : undefined,
       auto: { on: s.cfg.mode !== 'off' && !s.headless && s.cfg.autoEffort && !isEffortPaused(s), mine: !!s.effortMine, cls: s.lastClass, model: model ?? e.model, unhappy: s.unhappy, adjust: s.adjust ?? 0, cfg: s.cfg },
-      aside: s.aside, pick: picked?.effort, asked: ask?.effort, nudge, held: isMain && isEffortPaused(s) ? s.prev.effort || undefined : undefined,
+      aside: s.aside, pick: picked?.effort, asked: ask?.effort, nudge, held: isMain ? heldEffort(s, model ?? e.model) : undefined,
     })
     if (autoTarget !== undefined) s.autoTarget = autoTarget
     const effort = picks === requested ? e.effort : picks as typeof e.effort
@@ -1891,7 +1895,8 @@ export const register: Register = on => {
     // (the arrows then pin it for the chat); '' with the router off or before the first step
     // an effort named in the prompt wins over all of these, so it is what shows (settings table 2026-12-10)
     // during an effort pause the effort that last ran is held (decideEffort), so that is what shows
-    const held = isEffortPaused(s) && s.prev.effort ? s.prev.effort : undefined
+    const chatM = family(picked.model ?? (await $.session.model()))
+    const held = heldEffort(s, chatM)
     const shownEffort = !f.v.isOn ? '' : s.ask?.effort ?? (s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : picked.effort ?? held ?? ownEffort(s, picked))
     // both arrow pairs always show while the router is on, off and grey where they can't act (owner ask 2026-12-10)
     // what gives way on a short band: the saving (it is in Stats too) before a running Stop nudges, both before the
@@ -1902,22 +1907,22 @@ export const register: Register = on => {
     const awakePart: BandPart = { key: 'awake', forms: awakeLabel ? [awakeLabel] : [], button: true }
     // the band names the model that ran; the model arrows act on the chat's model, so after a turn on another one (a quick
     // task's one-turn model, or a switch not yet run) they are off and say where the chat is
-    const chatM = family(picked.model ?? (await $.session.model()))
     const runModel = f.main ? family(f.main.model) : chatM
     const aimFrom = s.modelAim ?? chatM
     const detour = runModel !== chatM ? `Last turn ran on ${pretty(runModel)}; the chat is on ${pretty(chatM)}` : ''
-    const lock = effortLock(s, shownEffort)
-    // An arrow: a button, or where it can't act (off says why) a grey glyph that takes no press, its reason in a card over
-    // the row while the pointer is on it. The band clips its own region, so the card sits on the row, not above it.
-    const arrow = (key: string, glyph: string, off: string, press: () => unknown) => off
-      ? (
-          <Box key={key}>
-            <Text dimColor>{glyph}</Text>
-            <Box position="absolute" top={0} left={2} width={off.length + 2} paddingX={1} display="none" hover={{ display: 'flex' }} backgroundColor="text">
-              <Text color="inverseText" wrap="truncate-end">{off}</Text>
-            </Box>
-          </Box>
-        )
+    const lock = effortLock(s, shownEffort, chatM)
+    // Why each arrow can't act now, '' where it can
+    const whyOff: Record<string, string> = {
+      'router-aim-down': detour || (nextFamily(aimFrom, -1) ? '' : 'Already the lowest model'),
+      'router-aim-up': detour || (nextFamily(aimFrom, 1) ? '' : 'Already the highest model'),
+      'router-arrow-down': lock || (shiftEffort(shownEffort, -1) === shownEffort ? 'Already the lowest effort' : ''),
+      'router-arrow-up': lock || (shiftEffort(shownEffort, 1) === shownEffort ? 'Already the highest effort' : ''),
+    }
+    // An arrow: a button, or where it can't act a grey glyph that takes no press. Its reason is a card drawn last in the
+    // row (an absolute Box paints only over what comes before it) and shown while the pointer is on the glyph, through a
+    // shared hover scope. The band clips its own region, so the card sits on the row, not above it.
+    const arrow = (key: string, glyph: string, press: () => unknown) => whyOff[key]
+      ? <Box key={key} hover={{ scope: `${key}-why` }}><Text dimColor>{glyph}</Text></Box>
       : <Button key={key} plain label={glyph} onPress={press} />
     const lead = f.v.isOn ? `● ${pretty(runModel)} ${shownEffort || '–'}` : `● Router off ${f.where}`
     const shown = bandFit(e.props.bodyColumns, e.surface === 'desktop', [
@@ -1941,6 +1946,11 @@ export const register: Register = on => {
       { key: 'cache', forms: !f.v.isOn || left === undefined ? ['Cache'] : left === 0 ? ['Cache expired'] : [`Cache ${K} · ${left} min left`, `Cache · ${left} min left`, 'Cache'], button: true, required: true },
       { key: 'hit', forms: f.v.isOn && f.hit !== undefined ? [`hit ${f.hit}%`] : [] },
     ])
+    const whyCards = Object.entries(whyOff).filter(([k, off]) => off && f.v.isOn && (k.startsWith('router-arrow') || shown.models)).map(([k, off]) => (
+      <Box key={`${k}-why`} position="absolute" top={0} left={0} width={off.length + 2} paddingX={1} display="none" hover={{ display: 'flex', scope: `${k}-why` }} backgroundColor="text">
+        <Text color="inverseText" wrap="truncate-end">{off}</Text>
+      </Box>
+    ))
     const cacheLabel = shown.cache!
     const warn = left !== undefined && left <= 10 && f.v.isOn
     // Two groups, one gap between them: what is happening on the left, the buttons flush right. On a narrow band the
@@ -1953,12 +1963,12 @@ export const register: Register = on => {
             ? (
                   <Box key="router-arrows" flexDirection="row" alignItems="center" columnGap={2}>
                     <Text key="router-dot" color={modelColor(runModel)}>●</Text>
-                    {!!shown.models && arrow('router-aim-down', '‹', detour || (nextFamily(aimFrom, -1) ? '' : 'Already the lowest model'), () => aimModel($, s, -1))}
+                    {!!shown.models && arrow('router-aim-down', '‹', () => aimModel($, s, -1))}
                     <Text key="router-aim-name">{pretty(runModel)}</Text>
-                    {!!shown.models && arrow('router-aim-up', '›', detour || (nextFamily(aimFrom, 1) ? '' : 'Already the highest model'), () => aimModel($, s, 1))}
-                    {arrow('router-arrow-down', '‹', lock || (shiftEffort(shownEffort, -1) === shownEffort ? 'Already the lowest effort' : ''), () => adjustEffort($, s, -1))}
+                    {!!shown.models && arrow('router-aim-up', '›', () => aimModel($, s, 1))}
+                    {arrow('router-arrow-down', '‹', () => adjustEffort($, s, -1))}
                     <Text tabular dimColor={!!lock}>{shownEffort || '–'}</Text>
-                    {arrow('router-arrow-up', '›', lock || (shiftEffort(shownEffort, 1) === shownEffort ? 'Already the highest effort' : ''), () => adjustEffort($, s, 1))}
+                    {arrow('router-arrow-up', '›', () => adjustEffort($, s, 1))}
                   </Box>
                 )
             : <Text dimColor wrap="truncate-end"><Text color="inactive">●</Text> Router off {f.where}</Text>}
@@ -1976,6 +1986,7 @@ export const register: Register = on => {
           <Button key="router-stats" plain label="Stats" onPress={open('stats')} />
           <Button key="router-settings" plain label="Settings" onPress={open('settings')} />
         </Box>
+        {whyCards}
       </Box>
     )
     // An offer gets its own row, so the model and the savings above never truncate; buttons do the switch.

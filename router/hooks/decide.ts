@@ -3,7 +3,7 @@
 import type { ChatModel } from '../types'
 import type { ChatMode } from './chat-settings'
 import type { EffortWhy } from './db'
-import { type Ask, type Config, family, raiseEffort, raiseSteps, shiftEffort, turnEffort } from './policy'
+import { type Ask, type Config, effortRank, family, raiseEffort, raiseSteps, shiftEffort, turnEffort } from './policy'
 
 // What a chat's routing mode switches: the router itself, auto effort and model routing.
 export const modeSwitches = (mode: ChatMode) => ({ isOn: mode !== 'off', autoEffort: mode !== 'models', routeModels: mode !== 'effort' })
@@ -62,7 +62,8 @@ export function decideEffort(i: EffortIn): { effort?: string; why: EffortWhy; au
     const routes = a.on && !a.mine && !i.aside && !!target && !i.pick
     autoTarget = routes ? target : ''
     if (routes) { effort = shiftEffort(target, a.adjust); why = a.adjust ? 'adjust' : raiseSteps(a.unhappy) > 0 ? 'unhappy' : 'class' }
-    else if (i.held && !a.mine && !i.aside && !i.pick) { effort = i.held; why = 'held' }
+    // held, but never below what the task needs: a floor beats the cache (review 2026-12-11)
+    else if (i.held && !a.mine && !i.aside && !i.pick) { effort = target && effortRank(target) > effortRank(i.held) ? target : i.held; why = 'held' }
   }
   if (i.pick && !i.aside) { effort = i.pick; why = 'pick' }
   if (i.asked) { effort = i.asked; why = 'asked' }

@@ -9,7 +9,7 @@ import { addWhy, cacheClock, minutesLeft, whoWords, whyWords, boardHtml, cacheSt
 import { RUNNER, type Step, bucketsOf, labelOf, livesOf } from '../hooks/db'
 import { shield } from '../hooks/guard'
 import { type SliderProps, scale, sliderSvg } from '../hooks/slider'
-import { oneRowOverflow } from './uikit'
+import { oneRowOverflow, walk } from './uikit'
 
 test("the router's own error never blocks the person's work: the event passes once, one warning", { timeoutMs: 20_000 }, async () => {
   const toasts: Array<string> = []
@@ -1261,6 +1261,7 @@ test('the band model arrows aim one family at a time and switch only from the ro
   const toasts: Array<string> = []
   wire(on, { sent: [], models, tokens: 50_000, haiku: 'critique 0.95' })
   on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+  on('classic.PostModelSwitch', () => ({}))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop', props: { ...BAND.props, bodyColumns: 200 } }) // the model arrows come last: a wide band
   await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
@@ -1268,10 +1269,13 @@ test('the band model arrows aim one family at a time and switch only from the ro
   await band.press({ key: 'router-aim-down' }) // Opus → Sonnet
   await band.press({ key: 'router-aim-down' }) // → Haiku
   expect(await band.find({ type: 'Text', text: /^Haiku for this chat\? Switching re-reads the chat: about \$/ })).toBeTruthy()
+  // a switch that keeps the chat's family (the router's own picker sync, a resume) leaves the question up (review 2026-12-11)
+  await $.classic.PostModelSwitch({ from_model: 'claude-opus-5-5', to_model: 'claude-opus-5-5', requested_model: 'opus', source: 'auto' })
+  expect(await band.find({ type: 'Text', text: /^Haiku for this chat\?/ })).toBeTruthy()
   // the lowest: the arrow stays, grey, takes no press, and says why on hover (owner ask 2026-12-10)
   const end = await band.find({ key: 'router-aim-down' })
   expect(end?.type).toBe('Box')
-  expect(JSON.stringify(end)).toContain('Already the lowest model')
+  expect(JSON.stringify(await band.find({ key: 'router-aim-down-why' }))).toContain('Already the lowest model')
   await step($, 'medium')
   expect(models.at(-1)).not.toBe('haiku') // nothing switched by the arrows alone
   await band.press({ key: 'router-aim-up' }) // back to Sonnet
@@ -3627,7 +3631,7 @@ test('the band effort arrows move this task one step at a time from the next req
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
   // nothing routed yet: the arrows are there, grey, and say why on hover
   expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box')
-  expect(JSON.stringify(await band.find({ key: 'router-arrow-up' }))).toContain('No effort yet')
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-up-why' }))).toContain('No effort yet')
   await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
   await step($, 'medium') // critique: high
   await band.press({ key: 'router-arrow-up' })
@@ -3639,7 +3643,7 @@ test('the band effort arrows move this task one step at a time from the next req
   expect(sent).toEqual(['high', 'xhigh', 'low'])
   // at the end the arrow stays, grey, takes no press, and says why on hover: the row never shifts
   expect((await band.find({ key: 'router-arrow-down' }))?.type).toBe('Box')
-  expect(JSON.stringify(await band.find({ key: 'router-arrow-down' }))).toContain('Already the lowest effort')
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-down-why' }))).toContain('Already the lowest effort')
   said = 'same 0.95 critique 0.95'
   await $.prompt.submit({ text: 'and check the error handling there too' }) // the same task: the arrows hold
   await step($, 'medium')
@@ -3705,7 +3709,7 @@ test('one cache break after an effort change is noise and keeps auto effort; two
   await step($, 'medium')
   expect(sent.at(-1)).toBe('xhigh')
   expect(await band.find({ type: 'Text', text: 'xhigh' })).toBeTruthy()
-  expect(JSON.stringify(await band.find({ key: 'router-arrow-down' }))).toMatch(/Held 19 more steps: a change now rewrites the cache \(\$0\.[0-9]+\)/)
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-down-why' }))).toMatch(/Held 19 more steps: a change now rewrites the cache \(\$0\.[0-9]+\)/)
   expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box')
   await band.unmount()
 })
@@ -3777,6 +3781,38 @@ test('an effort pause ends with /clear: the new chat routes at once and its arro
   await band.unmount()
 })
 
+test('the pause holds an effort only for the cache it protects: not on another model, not with auto effort off (review 2026-12-11)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  const o = { sent, tokens: 5_000, haiku: 'critique 0.95', read: 100_000, write: 0, store: new Map<string, unknown>([['gaps', []]]), ownClock: true }
+  wire(on, o)
+  mock.clock(on, { now: 1_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium')
+  for (const dir of ['up', 'up']) { // two changes, both break the cache: the pause holds max
+    await band.press({ key: `router-arrow-${dir}` })
+    o.read = 0; o.write = 100_000
+    await step($, 'medium')
+    o.read = 100_000; o.write = 0
+  }
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('max') // held on Opus
+  await $.command.run({ command: 'route', args: 'effort off' })
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('medium') // auto effort off: the picker's effort, nothing held
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Button')
+  await $.command.run({ command: 'route', args: 'effort on' })
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('high') // on again, still paused: medium last ran, but a review needs high, so held no lower
+  const fable = $.turn.step({ turnId: 't', index: 0, model: 'claude-fable-5-2', effort: 'medium', messageCount: 1 })
+  for await (const _ of fable) { /* drain */ }
+  expect(sent.at(-1)).toBe('medium') // another model: no cache to protect, the step's own effort, not the held high
+  await band.unmount()
+})
+
 test('arrows that cannot act stay grey with their reason on hover: an effort in your words, a quick turn on another model (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   let said = 'critique 0.95'
@@ -3788,16 +3824,21 @@ test('arrows that cannot act stay grey with their reason on hover: an effort in 
   await step($, 'medium')
   const off = await band.find({ key: 'router-arrow-up' })
   expect(off?.type).toBe('Box')
-  // the reason is a card drawn hidden, over the row, shown while the pointer is on the arrow: no text at rest
-  const card = off?.children?.find((c: any) => c?.props?.position === 'absolute')
-  expect([card?.props.display, card?.hover?.display ?? card?.props.hover?.display]).toEqual(['none', 'flex'])
+  // the reason is a card drawn hidden at the end of the row (an absolute Box paints over what comes before it), shown while
+  // the pointer is on the arrow through a shared hover scope: no text at rest. find() leaves hover out: read the drawn tree
+  const drawn = await band.drawn()
+  const byKey = (k: string) => { let hit: any; walk(drawn, (n: any) => { if (n.props?.key === k) hit ??= n }); return hit }
+  const card = byKey('router-arrow-up-why')
+  expect([card?.props.position, card?.props.display, card?.hover?.display, card?.hover?.scope, byKey('router-arrow-up')?.hover?.scope]).toEqual(['absolute', 'none', 'flex', 'router-arrow-up-why', 'router-arrow-up-why'])
+  const rowKids = byKey('router-row')?.children ?? []
+  expect(rowKids.findIndex((c: any) => c?.props?.key === 'router-arrow-up-why')).toBeGreaterThan(rowKids.findIndex((c: any) => c?.props?.key === 'router-buttons'))
   expect(JSON.stringify(card)).toContain('Set by your prompt')
   expect((await band.find({ key: 'router-aim-up' }))?.type).toBe('Button') // the model arrows still work
   said = 'new 0.95 mechanical 0.95'
   await $.prompt.submit({ text: 'Swap every variable called foo for bar in the utils module and the tests too' })
   await step($, 'high') // a sure quick task: this turn runs on Haiku, the chat stays on Opus
   expect(await band.find({ type: 'Text', text: 'Haiku' })).toBeTruthy()
-  expect(JSON.stringify(await band.find({ key: 'router-aim-up' }))).toContain('Last turn ran on Haiku; the chat is on Opus')
+  expect(JSON.stringify(await band.find({ key: 'router-aim-up-why' }))).toContain('Last turn ran on Haiku; the chat is on Opus')
   await band.unmount()
 })
 
@@ -4103,6 +4144,9 @@ test("the step's effort: subagent, probe or auto effort, then the chat's pick, a
     [at({ held: 'xhigh', pick: 'low' }, { on: false }), 'low', 'pick', ''], // your own pick still wins
     [at({ held: 'xhigh', asked: 'max' }, { on: false }), 'max', 'asked', ''], // and so do your words
     [at({ held: 'xhigh' }, { on: false, mine: true }), 'high', 'as-is', ''], // an effort you set in the app stays yours
+    [at({ held: 'low' }, { on: false }), 'medium', 'held', ''], // never held below what the task needs (review 2026-12-11)
+    [at({ held: 'low' }, { on: false, cls: 'security-review' }), turnEffort('security-review', cfg, 'opus'), 'held', ''], // a floor class
+    [at({ held: 'max' }, { on: false, cls: 'security-review' }), 'max', 'held', ''], // above it: kept, no rewrite
   ]
   for (const [d, effort, why, target] of rows) expect([d.effort, d.why, d.autoTarget]).toEqual([effort, why, target])
 })

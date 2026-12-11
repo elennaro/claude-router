@@ -1,5 +1,7 @@
 # Next version: plan
 
+> Superseded (2026-12): the current plan is [PLAN-v3.md](PLAN-v3.md). Kept for the eval history it records.
+
 Written 2026-11-20, after the judge was locked to Jev, then Opus (95% right on 239 gold pairs, 93% without the easy
 Kotlin test pairs). Ordered: each step decides whether the next one is worth doing.
 

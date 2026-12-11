@@ -50,8 +50,9 @@ const hasSession = (session: string) => !!session && session !== 'session' // be
 /** Keep awake for a chat: its own pick when it has one, else Everywhere. */
 export const resolveAwake = (own: boolean | null, everywhere: boolean): boolean => own ?? everywhere
 
-/** Everywhere's switches as stored; a missing switch is on, except labels (training data stays off until switched on). */
-export const everywhereOf = (kept: Partial<Features>): Features => ({ autoSwitch: kept.autoSwitch ?? true, sizing: kept.sizing ?? true, pastes: kept.pastes ?? true, awake: kept.awake ?? true, labels: kept.labels ?? false })
+/** Everywhere's switches as stored; a missing switch takes its FEATURES_ON default, an unknown key is dropped. */
+export const everywhereOf = (kept: Partial<Features>): Features =>
+  Object.fromEntries(Object.entries(FEATURES_ON).map(([k, on]) => [k, kept[k as keyof Features] ?? on])) as Features
 
 /** This chat's saved prefs ({} when none or the store fails). */
 export async function savedPrefs($: EngineInterface, session: string): Promise<ChatPrefs> {

@@ -12,8 +12,13 @@ A Claude Code plugin (a "mod": a TypeScript hooks module the engine loads) that 
 - `router/hooks/db.ts`: the ledger. All SQL and the node runner text; the plugin writes the runner to `~/.claude/router/sqlite.mjs` and sends it batches on stdin.
 - `router/hooks/outside.ts`: Codex and Antigravity tools, price and CLI version checks.
 - `router/hooks/view.ts`: band, Stats card and Board HTML.
+- `router/hooks/guard.ts`: `shield`, so a router bug never blocks the person's prompt, tool call, subagent or compaction.
+- `router/hooks/latest.ts`: newest model per family from each outside CLI's own list (no model version written anywhere).
+- `router/hooks/slider.tsx`: the Compact at slider in Settings.
 - `router/types/index.d.ts`: the `$.state` contract and shared types.
-- `router/tests/`: `router.test.ts` (engine tests), `outside.test.ts`, `db.check.mjs` (the real SQL on a throwaway database).
+- `router/bin/`: `check-savings.mjs` (ledger against transcripts), `pin-agents.mjs` (pins model and effort in agent files). `router/agents/`: the agents the plugin ships.
+- `router/tests/`: `router.test.ts` (engine tests), `outside.test.ts`, `ui.test.ts` and `uikit.ts` (band, Stats and Settings trees and their rules), `db.check.mjs` (the real SQL on a throwaway database), `typecheck.mjs`, `ui.check.mjs`.
+- `docs/wiki/`: short user pages; `router/README.md` is the full spec.
 - `evals/`: eval suites run with `claude -p` on the subscription. `evals/work/` and `evals/results/` are private and gitignored.
 
 ## Commands (run from `router/`)

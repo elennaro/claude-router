@@ -109,8 +109,6 @@ const rows = cats.flatMap(cat => {
 const s = rows.filter(x => !x.skipped)
 const n = s.length
 const count = f => s.filter(f).length
-const noise = readJsonl(join(ROOT, 'results', 'noise.jsonl')).filter(x => x.kind === 'resample')
-const noiseWorse = noise.filter(x => x.verdict === 'worse' || x.verdict === 'uncertain').length / (noise.length || 1) // as quality() counts
 const judged = s.filter(x => x.q)
 const worse = judged.filter(x => x.q === 'worse').length / (judged.length || 1)
 const better = judged.filter(x => x.q === 'better').length / (judged.length || 1)

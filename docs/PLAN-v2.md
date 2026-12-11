@@ -1,4 +1,4 @@
-# Router v2 plan (draft for the owner's OK)
+# Router v2 plan (shipped; settled parts live in DESIGN.md, the current plan is PLAN-v3.md)
 
 Inputs: the per-prompt baseline (evals/results/report.md), docs/research-session-routing.md, the owner's answers of 2026-11-18.
 

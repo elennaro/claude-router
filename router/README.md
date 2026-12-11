@@ -28,6 +28,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.33** The held effort during a cache pause never drops below what the task needs (a review or security task keeps its floor), holds only on the model whose cache it protects, and stops when auto effort is off. The arrow's reason card is drawn last in the row, so nothing paints over it. A model arrow's pending switch is no longer dropped by the router's own model sync. `/route` lists every command it takes. Cleanup: one source for the feature defaults and the classifier cut.
 - **0.9.32** Band arrows never vanish. One that can't act right now stays in place, grey, and says why while the pointer is on it: already the lowest or highest, no effort yet, set by your prompt, held so the cache isn't rewritten, or the last turn ran on another model. When two effort changes have broken the cache, the effort that last ran is held for 20 steps (it used to fall back to the picker's effort, a third rewrite). The band names the model that ran. On a narrow band the saving gives way before the arrows. /clear ends an effort pause. Desktop buttons are measured with less padding, so more fits.
 - **0.9.31** The model arrows sit right after the effort arrows, so they show from about 94 cells on the desktop (106 in 0.9.30 was the terminal; the desktop needed 170). While keep awake runs, its **Stop nudges** still comes first. "Opus medium" in a prompt now only quiets the model tip and no longer sets that turn's model and effort: in real prompts that phrase was as often about another session or branch.
 - **0.9.30** Model arrows in the band (`● ‹ Opus › ‹ medium ›`) on bands wide enough for them: each press aims one model lower or higher (Haiku, Sonnet, Opus, Fable), and a row under the band says what the switch costs, with **Switch to …** and **Not now**; nothing switches before that press. On a narrower band, Settings > Move does the same. A model you name in your prompt ("Opus medium" now counts too, in any language) or pick in the app clears a model tip shown before it; before, a Fable tip from the last task stayed up right after you moved to Opus.
@@ -134,7 +135,7 @@ All spend is measured against **no router**: the model and effort each request a
 
 **Widget:** a two-row glance over the cost bars. Turn it on in Settings, then drag it into the session rail (a mod can't place it there).
 
-`/route status` · `/route board` · `/route widget` · `/route on|off` (this chat) · `/route effort on|off` · `/route models on|off` · `/route reload` (after editing routing.json).
+`/route status` · `/route board` · `/route widget` · `/route on|off` (this chat) · `/route effort on|off` · `/route models on|off` · `/route models refresh` · `/route cache|stats|settings` (the Router panel on that tab) · `/route update claude|codex|antigravity` · `/route reload` (after editing routing.json).
 
 ## Configuration
 
