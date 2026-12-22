@@ -37,9 +37,9 @@ export function gain(sums) {
 
 function report(model, cases) {
   const old = new Map(readJsonl(join(ROOT, 'results', 'precedents.jsonl')).filter(r => r.cand === 'opus-high').map(r => [r.id, r.sum]))
-  const rows = readJsonl(OUT).filter(r => r.model === model && r.sum !== null)
+  const bought = readJsonl(OUT).filter(r => r.model === model), rows = bought.filter(r => r.sum !== null) // null: the judge gave no verdict
   if (!rows.length) return console.log(`no rows for ${model} yet`)
-  const show = v => { const g = gain(v); return `${g.mean >= 0 ? '+' : ''}${g.mean.toFixed(2)} (${g.low.toFixed(2)}..${g.high.toFixed(2)})` }
+  const show = v => { const g = gain(v); return v.length < 2 ? `${g.mean} (one case)` : `${g.mean >= 0 ? '+' : ''}${g.mean.toFixed(2)} (${g.low.toFixed(2)}..${g.high.toFixed(2)})` }
   const line = (name, rs) => {
     const was = rs.filter(r => r.effort === 'high').map(r => old.get(r.id)).filter(x => x != null) // the table has no xhigh
     const paid = rs.filter(r => r.base_usd && r.raised_usd)
@@ -49,6 +49,7 @@ function report(model, cases) {
   console.log(`| Class | Cases | Raise over ${BASE} on ${model} | High over ${BASE} in the table, same cases | Cost of the raise |\n|---|---|---|---|---|`)
   for (const [cat, rs] of Map.groupBy(rows, r => r.category)) line(cat, rs)
   line('**all**', rows)
+  if (bought.length < cases.length) return console.log(`\n${bought.length} of ${cases.length} cases: no verdict before all of them are in.`)
   const g = gain(rows.map(r => r.sum))
   console.log(`\n${rows.length} of ${cases.length} cases. ${g.low > 0 ? 'The raise pays: keep it.' : 'No proven gain: the raise goes, except where rule 7 keeps Opus high (debugging, code review, security review).'} One class alone has too few cases to decide on.`)
 }
