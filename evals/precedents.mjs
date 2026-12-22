@@ -19,7 +19,7 @@ const N = 200
 const CEILING = 99 // the owner's $100 for the whole table, less room for calls in flight past a run's cap
 // mean $ per replay answer and per Opus judge call in work/spend.jsonl, for the estimate only
 const ANSWER_USD = { 'haiku-medium': 0.01, 'sonnet-low': 0.016, 'sonnet-medium': 0.0231, 'sonnet-high': 0.049, 'opus-medium': 0.0776, 'opus-high': 0.096 }
-const JUDGE_USD = 0.0739
+export const JUDGE_USD = 0.0739
 const T = s => { const [model, effort] = s.split('-'); return { model, effort } }
 
 // sums: the judge's two orders added, -4..+4 against Opus medium (the reference itself counts as 0). The best of the
@@ -87,15 +87,15 @@ const allCases = () => readdirSync(join(ROOT, 'cases')).filter(f => f.endsWith('
 const cached = () => readJsonl(join(ROOT, 'results', 'class-measure.jsonl')).filter(r => r.seed === 0 && r.by === 'opus' && PAIRS.includes(r.cand))
 
 // The one proof of who pays: Claude Code's init event must name the API key before any other call is made.
-function preflight() {
-  if (!existsSync('/.dockerenv') || !process.env.ANTHROPIC_API_KEY) throw new Error('paid runs go through: node docker.mjs precedents.mjs (a host run would bill the subscription)')
+export function preflight(suite) {
+  if (!existsSync('/.dockerenv') || !process.env.ANTHROPIC_API_KEY) throw new Error('paid runs go through: node docker.mjs <suite.mjs> (a host run would bill the subscription)')
   const args = ['-p', '--model', 'haiku', '--output-format', 'stream-json', '--verbose', '--no-session-persistence', '--disable-slash-commands', '--strict-mcp-config', '--setting-sources', 'project', '--tools', '']
   return new Promise((resolve, reject) => {
     const child = execFile('claude', args, { cwd: join(WORK, 'empty'), timeout: 120_000, windowsHide: true }, (err, stdout) => {
       const events = String(stdout).split('\n').flatMap(l => { try { return [JSON.parse(l)] } catch { return [] } })
       const source = events.find(e => e.type === 'system' && e.subtype === 'init')?.apiKeySource
       const result = events.find(e => e.type === 'result')
-      appendJsonl(SPEND, { at: new Date().toISOString(), tag: 'prec:preflight', model: 'haiku', usd: result?.total_cost_usd ?? 0 })
+      appendJsonl(SPEND, { at: new Date().toISOString(), tag: `${suite}:preflight`, model: 'haiku', usd: result?.total_cost_usd ?? 0 })
       log(`preflight: apiKeySource = ${source}`)
       if (source !== 'ANTHROPIC_API_KEY' || !result || result.is_error) return reject(new Error(`billing preflight failed (apiKeySource ${source}, ${String(result?.result ?? err?.message).slice(0, 200)}); nothing else was bought`))
       resolve()
@@ -136,7 +136,7 @@ async function main(arg) {
   log(`${jobs.length} of ${Math.min(limit, list.cases.length)} cases open: ${sum(j => j.answers.length)} answers to make (~$${(estimate - judging).toFixed(2)}), ${sum(j => j.buy.length)} pairs to judge (~$${judging.toFixed(2)}), ${sum(j => j.pairs.length - j.buy.length)} cached verdicts to reuse; estimate $${estimate.toFixed(2)}; table spend so far $${before.toFixed(2)}`)
   if (process.env.DRY) return
   if (before + CAP_USD > CEILING) throw new Error(`$${before.toFixed(2)} spent + this run's cap $${CAP_USD} passes $${CEILING}: set EVAL_CAP_USD to at most ${(CEILING - before).toFixed(0)}`)
-  await preflight()
+  await preflight('prec')
 
   const save = (c, cand, score, by, sum) => appendJsonl(OUT, { id: c.id, category: c.category, cand, seed: 0, score, by, sum })
   const errors = []

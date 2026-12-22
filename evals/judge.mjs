@@ -77,8 +77,8 @@ export async function judgeFast(c, x, y, tag) {
   return { ...await judgeOpus(c, x, y, tag), p: j.p }
 }
 // The Opus part alone, both orders (precedents.mjs uses it for every pair, so one judge covers the table).
-export async function judgeOpus(c, x, y, tag) {
-  const [a, b] = await Promise.all([once('opus', c, x, y, true, `${tag}:opus-ab`), once('opus', c, x, y, false, `${tag}:opus-ba`)])
+export async function judgeOpus(c, x, y, tag, model = 'opus') {
+  const [a, b] = await Promise.all([once(model, c, x, y, true, `${tag}:opus-ab`), once(model, c, x, y, false, `${tag}:opus-ba`)])
   if (!a && !b) return { score: 0, by: 'none' }
   return { score: Math.sign((a?.s ?? 0) + (b?.s ?? 0)), by: 'opus', scores: [a?.s, b?.s] }
 }

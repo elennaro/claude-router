@@ -51,6 +51,7 @@ const CHECKS = [
   ['evals', ['node', 'toolloop/checks.test.mjs']],
   ['evals', ['node', 'paste/run.mjs', '--test']],
   ['evals', ['node', 'precedents.test.mjs']],
+  ['evals', ['node', 'effort-sweep.mjs', '--test']],
 ]
 
 function main() {
