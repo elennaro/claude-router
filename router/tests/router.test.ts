@@ -3793,6 +3793,41 @@ test('the pause holds an effort only for the cache it protects: not on another m
   await band.unmount()
 })
 
+test('moving to a new version of the same family ends an effort pause and blames no break on effort (Opus 5.6, 2026-12-22)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  const o = { sent, tokens: 5_000, haiku: 'critique 0.95', read: 100_000, write: 0, store: new Map<string, unknown>([['gaps', []]]), ownClock: true }
+  wire(on, o)
+  mock.clock(on, { now: 1_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('classic.PostModelSwitch', () => ({}))
+  const to = (from_model: string, to_model: string) => $.classic.PostModelSwitch({ from_model, to_model, requested_model: to_model, source: 'command' })
+  const breakOn = async (dir: string) => { // an effort change whose step finds no cache
+    await band.press({ key: `router-arrow-${dir}` })
+    o.read = 0; o.write = 100_000
+    await step($, 'medium')
+    o.read = 100_000; o.write = 0
+  }
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: 'please review this PR for bugs and missing edge cases' })
+  await step($, 'medium')
+  await breakOn('up')
+  await to('claude-opus-5-5', 'claude-opus-5-6')
+  await breakOn('down') // the new version's empty cache: not a second break
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Button')
+  await breakOn('up')
+  await breakOn('down') // two real ones on 5.6: paused
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box')
+  await to('claude-opus-5-6', 'claude-opus-5-6') // the same model again: its cache stays, so does the pause
+  await step($, 'medium')
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Box')
+  await to('claude-opus-5-6', 'claude-opus-5-7')
+  await step($, 'medium')
+  expect((await band.find({ key: 'router-arrow-up' }))?.type).toBe('Button')
+  await band.unmount()
+})
+
 test('arrows that cannot act stay grey with their reason on hover: an effort in your words, a quick turn on another model (owner ask 2026-12-10)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   let said = 'critique 0.95'

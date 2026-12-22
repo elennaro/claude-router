@@ -693,7 +693,7 @@ export function backAtAll(curve: ReadonlyArray<number>, now: number): number {
   for (let t = now; t < now + GAP_SPAN; t += AWAKE_PING_MS) stay *= 1 - backWithin(curve, t)
   return 1 - stay
 }
-// The write price over the read price of a family's cache (main chat: 1-hour entries): 40 on Opus 5.5, 80 on Fable.
+// The write price over the read price of a family's cache (main chat: 1-hour entries): 40 on Opus, 80 on Fable.
 export const writeOverRead = (model: string) => rebuildUsd(model, 1e6) / stepUsd(model, 1e6, 0)
 // Before the first nudge of an idle stretch: is anything left for the person or the assistant? One Haiku sample.
 export const doneSystem = `You read the end of a conversation between a person and a coding and writing assistant: the person's last message and the end of the assistant's last answer. Decide whether this piece of work is finished.

@@ -1429,6 +1429,11 @@ export const register: Register = on => {
   on('classic.PostModelSwitch', async ($, e, next) => shield($, e, next, async go => {
     const isOwn = !!s.ownSwitch && family(e.to_model) === s.ownSwitch
     if (!e.agent_id && family(e.to_model) !== family(e.from_model)) s.modelAim = undefined // an aim from the old model is moot
+    if (!e.agent_id && e.to_model !== e.from_model) { // a new version of the family too (Opus 5.5 to 5.6): its cache starts over, so no break is effort's and no pause protects it
+      s.prev = { ...s.prev, effort: '' }
+      s.effortBreaks = []
+      s.effortPausedUntil = 0
+    }
     if (isOwn) { s.ownSwitch = undefined; s.baseEffort = '' } // the switch may reset the picker's effort: learn its default again
     else if (!e.agent_id && e.source !== 'auto' && e.source !== 'resume') {
       await update($, chat, (c): ChatModel => ({ ...c, model: null, by: 'you', routed: false, from: null }))

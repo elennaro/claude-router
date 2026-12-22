@@ -167,4 +167,6 @@ Checklist grading of the table: `node accept.mjs` grades each answer alone again
 
 ## Reading the numbers
 
+**Which models these numbers are about.** Every stored answer was bought 2026-11-18 to 11-27, on Opus 5.5, Sonnet 5.5 and Haiku 5.5. The store names families, not versions, and Anthropic says an effort level on the 5.6 models is not the same amount of thinking as on 5.5. So don't buy missing answers into these rows: a 5.6 answer judged against a stored 5.5 one measures the version, not the effort. Measure 5.6 as its own set, both sides new.
+
 One case is about 1-1.5 points. A gate missed by less than one case is re-run once before it counts as a fail. Reports list every failing case with its runs, so a fix can go after the cause, not the number.

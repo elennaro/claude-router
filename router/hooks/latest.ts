@@ -50,10 +50,12 @@ export function newestAgy(text: string): Record<string, Pick> {
   return out
 }
 
-// The effort to send: the wanted one if the model has it, else the nearest one below, else its lowest.
-export function fitEffort(wanted: string, efforts: string[]): string | undefined {
+// The effort to send: the wanted one if the model has it, else the nearest one below, else its lowest. A level outside
+// EFFORTS is never a stand-in: astra 6.3 lists `persistent`, a day-long run mode, not a step on the ladder.
+export function fitEffort(wanted: string, listed: string[]): string | undefined {
+  if (listed.includes(wanted)) return wanted
+  const efforts = listed.filter(e => EFFORTS.includes(e))
   if (!efforts.length) return wanted
-  if (efforts.includes(wanted)) return wanted
   const w = EFFORTS.indexOf(wanted)
   const below = efforts.filter(e => EFFORTS.indexOf(e) < w).sort((a, b) => EFFORTS.indexOf(b) - EFFORTS.indexOf(a))
   return below[0] ?? efforts.slice().sort((a, b) => EFFORTS.indexOf(a) - EFFORTS.indexOf(b))[0]

@@ -12,6 +12,7 @@ const CODEX_CACHE = {
     { slug: 'gpt-6.1-sol', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }] },
     { slug: 'gpt-6-astra', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }] },
     { slug: 'gpt-6.2-astra', visibility: 'list', supported_reasoning_levels: [{ effort: 'high' }] },
+    { slug: 'gpt-6.3-astra', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'high' }, { effort: 'persistent' }] },
     { slug: 'gpt-6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }, { effort: 'max' }] },
     { slug: 'gpt-5.6-luna', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }] },
     { slug: 'gpt-reserve', visibility: 'hide', supported_reasoning_levels: [] },
@@ -240,7 +241,7 @@ test('write: true lets Codex and Antigravity change the work folder; anything el
 test('the newest listed version wins per family; hidden models never', async () => {
   const c = newestCodex(CODEX_CACHE)
   expect(c.sol?.slug).toBe('gpt-6.2-sol')
-  expect(c.astra?.slug).toBe('gpt-6.2-astra')
+  expect(c.astra?.slug).toBe('gpt-6.3-astra')
   expect(c.luna?.slug).toBe('gpt-6-luna')
   expect(c.reserve).toBe(undefined)
   expect(newestCodex(undefined)).toEqual({})
@@ -272,6 +273,7 @@ test('effort fits what the model offers', async () => {
   expect(fitEffort('xhigh', ['medium', 'high'])).toBe('high') // nearest below
   expect(fitEffort('low', ['medium', 'high'])).toBe('medium') // nothing below: its lowest
   expect(fitEffort('medium', [])).toBe('medium')
+  expect(fitEffort('low', ['medium', 'high', 'persistent'])).toBe('medium') // persistent is a day-long run mode, never a stand-in
   expect(versionIn('codex-cli 0.170.0')).toBe('0.170.0')
   expect(versionIn('2.1.311 (Claude Code)')).toBe('2.1.311')
 })
