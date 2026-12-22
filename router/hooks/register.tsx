@@ -1025,20 +1025,14 @@ async function autoCompact($: EngineInterface, s: State) {
   } catch { /* a turn started meanwhile: the next turn's end tries again */ } finally { s.switching = false }
 }
 
-// Claude Code's own window for every chat: autoCompactWindow in ~/.claude/settings.json; null removes it (its default).
-// The plugin API reads settings but has no write, so the file is edited here, every other key kept.
-async function setDefaultWindow($: EngineInterface, s: State, at: number | null) {
-  const path = `${s.home}/.claude/settings.json`
-  let cfg: Record<string, unknown> = {}
-  try {
-    if (await $.fs.exists(path)) cfg = JSON.parse(String(await $.fs.read(path)))
-  } catch { $.ui.toast(`${path} is not valid JSON, so it was left as it is`); return }
-  if (at) cfg.autoCompactWindow = at
-  else delete cfg.autoCompactWindow
-  await $.fs.write(path, `${JSON.stringify(cfg, null, 2)}\n`)
-  $.ui.toast(at ? `Claude Code now compacts every chat at ${at / 1000}K (settings.json; new sessions pick it up)` : 'Claude Code is back on its own compaction window (settings.json)')
+// Claude Code's compaction window for this model, in every chat: 'auto' (it picks) or a size. Its own /autocompact keeps it
+// per model, where the older top-level autoCompactWindow in settings.json no longer reaches (owner case 2026-12-22).
+async function setEngineWindow($: EngineInterface, to: number | 'auto'): Promise<boolean> {
+  const isSet = await $.command.run({ command: 'autocompact', args: String(to) }).then(() => true, () => false)
+  if (!isSet) $.ui.toast(`router: Claude Code did not take it. Type /autocompact ${to}; if there is no such command, update Claude Code`)
+  $.ui.invalidate('ui.render')
+  return isSet
 }
-
 
 // Training data (Settings > Training, off by default): one row per switch the router makes, or per main turn it kept as
 // it was (stay; not in the Switches list), with the masked prompt for main-chat rows (owner-approved exception to rule 5;
@@ -2250,6 +2244,13 @@ export const register: Register = on => {
     // Compact at: this chat's own point (the router compacts it between turns), on a slider coloured by cost
     const engineAt = bd?.autoCompactThreshold ?? limit
     const at = await compactAtSetting($)
+    const isSized = bd?.autocompactSource === 'settings' || bd?.autocompactSource === 'env' // a size of the person's own, not auto
+    const compactPick = at ? String(at) : isSized ? 'mine' : 'auto'
+    const pickCompact = async (v: string) => {
+      await setOwnCompactAt($, s.session, Number(v) || null)
+      if (v === 'auto' && isSized) await setEngineWindow($, 'auto')
+    }
+    const wholes: Array<[string, string]> = [['auto', 'Auto'], ...(isSized ? [['mine', 'Your default'] as [string, string]] : [])]
     const growth = chatGrowth(s) ?? s.keptGrowth
     const points = compactPoints(limit)
     const best = growth === undefined ? undefined : cheapestPoint(model, growth, limit)
@@ -2266,14 +2267,14 @@ export const register: Register = on => {
     const slideW = Math.max(12, Math.min(72, W - LABEL - 2))
     // the desktop: the slider as a picture (its font is proportional) over a row of points to press, each dot in its
     // cost colour; a terminal: the text slider to drag; elsewhere a list
-    const dots = choices('router-compact-dot', [['off', 'Claude Code'] as [string, string], ...points.map(p => [String(p), p === best ? `${kt(p)} ★` : kt(p)] as [string, string])], at ? String(at) : 'off', v => setOwnCompactAt($, s.session, v === 'off' ? null : Number(v)), v => (v === 'off' ? '#8a8f98' : look(Number(v))))
+    const dots = choices('router-compact-dot', [...wholes, ...points.map(p => [String(p), p === best ? `${kt(p)} ★` : kt(p)] as [string, string])], compactPick, pickCompact, v => (Number(v) ? look(Number(v)) : '#8a8f98'))
     const pic = Svg && e.surface === 'desktop' && sliderSvg(sliderProps, Math.max(200, Math.min(560, slideW * 8)))
     const slider = Svg && pic
       ? [<Svg key="router-compact-pic" source={pic} {...svgSize(pic)} alt={`Compact at ${kt(value)}, from ${kt(min)} to ${kt(limit)}`} />, <Box key="router-compact-dots" flexDirection="row" flexWrap="wrap" columnGap={2}>{dots}</Box>]
       : Client
-        ? [<Client key="router-compact-slider" module="./slider.tsx" props={sliderProps} width={slideW} height={3} />]
+        ? [...choices('router-compact-dot', wholes, compactPick, pickCompact), <Client key="router-compact-slider" module="./slider.tsx" props={sliderProps} width={slideW} height={3} />]
         : Select
-          ? [<Select key="router-compact-select" label="Compact at" options={[{ value: 'off', label: `Claude Code (${kt(engineAt)})` }, ...points.map(p => ({ value: String(p), label: p === best ? `${kt(p)}, cheapest` : kt(p) }))]} value={at ? String(at) : 'off'} onSelect={v => setOwnCompactAt($, s.session, v === 'off' ? null : Number(v))} />]
+          ? [<Select key="router-compact-select" label="Compact at" options={[...wholes.map(([value, label]) => ({ value, label })), ...points.map(p => ({ value: String(p), label: p === best ? `${kt(p)}, cheapest` : kt(p) }))]} value={compactPick} onSelect={pickCompact} />]
           : []
     const src = bd?.autocompactSource === 'env' ? ' (CLAUDE_CODE_AUTO_COMPACT_WINDOW)' : bd?.autocompactSource === 'settings' ? ' (your settings.json)' : ''
     // one Text a mark, so a narrow panel wraps between marks, never inside one; no "now" mark before anything is cached
@@ -2312,19 +2313,14 @@ export const register: Register = on => {
       field('router-chat-awake', 'Keep awake', [...choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on')), note('Wins over Everywhere.')]),
       field('router-compact', 'Compact at', (
         <Box key="router-compact-col" flexDirection="column" flexShrink={1} {...(e.surface === 'desktop' ? { gap: 1 } : {})}>
-          <Box flexDirection="row" columnGap={2} alignItems="center">
-            <Text key="router-compact-value" bold>{at ? kt(at) : `Claude Code's own, ${kt(engineAt)}`}</Text>
-            {!!at && <Button key="router-compact-off" plain dimColor label="Use Claude Code's" onPress={() => setOwnCompactAt($, s.session, null)} />}
-          </Box>
+          <Text key="router-compact-value" bold>{at ? kt(at) : `${isSized ? 'Your default' : 'Auto'}: ${kt(engineAt)}`}</Text>
           {slider}
           <Box flexDirection="column">
             <Box key="router-compact-legend" flexDirection="row" flexWrap="wrap" columnGap={2}>{legend.map(t => <Text key={t} dimColor wrap="wrap">{t}</Text>)}</Box>
             <Text dimColor wrap="wrap">{acCost}</Text>
             {!!reach && <Text color="warning" wrap="wrap">{reach}</Text>}
           </Box>
-          {at
-            ? <Box key="router-compact-default"><Button key="router-compact-default-set" plain label={`Make ${kt(at)} my default (every chat)`} onPress={() => setDefaultWindow($, s, at)} /></Box>
-            : bd?.autocompactSource === 'settings' && <Box key="router-compact-default"><Button key="router-compact-default-clear" plain label="Back to Claude Code's own window" onPress={() => setDefaultWindow($, s, null)} /></Box>}
+          {!!at && <Box key="router-compact-default"><Button key="router-compact-default-set" plain label={`Make ${kt(at)} my default for ${pretty(family(model))}`} onPress={async () => { if (await setEngineWindow($, at)) await setOwnCompactAt($, s.session, null) }} /></Box>}
         </Box>
       )),
       ...(f.m.isProject

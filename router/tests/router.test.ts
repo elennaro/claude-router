@@ -305,7 +305,7 @@ async function end($: any) {
   await $.session.end({ reason: 'other', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
 }
 
-function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
+function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -349,7 +349,7 @@ function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean;
   on('prompt.submit', (_: unknown, e: { text: string; origin?: { kind: string } }) => { if (e.origin?.kind === 'plugin') opts.nudges?.push(e); return { text: e.text } })
   on('model.complete', (_: unknown, e: { system?: string }) => { opts.asked && opts.asked.n++; return { value: { isAnswered: true, text: (typeof opts.haiku === 'function' ? opts.haiku(e) : opts.haiku) ?? 'default 0.9', usage: USAGE } } })
   // tokens set = a chat already under way (no first-prompt pick); unset = a new chat
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: opts.window ?? 200_000, ...(opts.engineAt ? { breakdown: { autoCompactThreshold: opts.engineAt, rawMaxTokens: opts.rawMax ?? opts.window, autocompactSource: 'settings' } } : {}), ...(opts.tokens === undefined ? {} : { tokens: opts.tokens }) }, rateLimits: opts.rateLimits ?? [] } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: opts.window ?? 200_000, ...(opts.engineAt ? { breakdown: { autoCompactThreshold: opts.engineAt, rawMaxTokens: opts.rawMax ?? opts.window, autocompactSource: opts.engineSource ?? 'settings' } } : {}), ...(opts.tokens === undefined ? {} : { tokens: opts.tokens }) }, rateLimits: opts.rateLimits ?? [] } }))
   on('turn.step', async function* (_: unknown, e: { effort?: unknown; model: string; turnId: string; index: number }) {
     opts.sent.push(e.effort)
     opts.models?.push(e.model)
@@ -2638,18 +2638,22 @@ test('auto-compact: the chat compacts after the turn that passes its own point, 
   expect(toasts.some(t => t.includes('Compacted this chat at 310K (your point: 300K)'))).toBe(true)
   await done()
   expect(compacted.length).toBe(1) // the next step tells the new size; nothing to do meanwhile
-  await band.press({ key: 'router-compact-off' })
+  await band.press({ key: 'router-compact-dot-auto' })
   await step($, 'medium')
   await done()
   expect(compacted.length).toBe(1) // Claude Code's own window again
   await band.unmount()
 })
 
-test('auto-compact Settings: the slider is coloured by cost and marks the cheapest point once the chat has grown a few steps; the default goes into settings.json, other keys kept (owner case 2026-11-26)', { timeoutMs: 20_000 }, async (engine, on) => {
+test('auto-compact Settings: the slider is coloured by cost and marks the cheapest point once the chat has grown a few steps; the default goes through /autocompact (owner cases 2026-11-26, 2026-12-22)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
-  const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING, '/home/.claude/settings.json': '{"model":"opus"}' }
-  const opts = { sent: [] as Array<unknown>, files, read: 150_000, write: 0, window: 1_000_000 }
+  const ran: Array<string> = []
+  const toasts: Array<string> = []
+  let isOld = true // a Claude Code with no /autocompact
+  const opts = { sent: [] as Array<unknown>, read: 150_000, write: 0, window: 1_000_000 }
   wire(on, opts)
+  on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+  on('command.run', (_: unknown, e: { command: string; args: string }) => { if (isOld) throw new Error('unknown command'); ran.push(`${e.command} ${e.args}`); return { text: '' } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'terminal' }) // a terminal: the text slider
   await band.press({ key: 'router-settings' })
@@ -2668,10 +2672,12 @@ test('auto-compact Settings: the slider is coloured by cost and marks the cheape
   await band.panel.post({ value: 400_000 }, { in: 'router-compact-slider' })
   expect(await band.find({ type: 'Text', text: '400K' })).toBeTruthy()
   await band.press({ key: 'router-compact-default-set' })
-  expect(JSON.parse(files['/home/.claude/settings.json']!)).toEqual({ model: 'opus', autoCompactWindow: 400_000 })
-  files['/home/.claude/settings.json'] = '{ broken'
+  expect(toasts.some(t => t.includes('Type /autocompact 400000'))).toBe(true)
+  expect(await band.find({ type: 'Text', text: '400K' })).toBeTruthy() // it failed: the chat keeps its own point
+  isOld = false
   await band.press({ key: 'router-compact-default-set' })
-  expect(files['/home/.claude/settings.json']).toBe('{ broken') // never overwrite a file it can't read
+  expect(ran).toEqual(['autocompact 400000'])
+  expect(await band.find({ key: 'router-compact-default-set' })).toBeFalsy() // Claude Code compacts there now, so the chat's own point is gone
   await band.unmount()
 })
 
@@ -2688,6 +2694,43 @@ test('auto-compact Settings: a point past Claude Code\'s own window can be picke
   await band.panel.post({ value: 300_000 }, { in: 'router-compact-slider' })
   expect(await band.find({ type: 'Text', text: /your default to reach it/ })).toBeFalsy() // under the window: the router reaches it itself
   await band.unmount()
+})
+
+test('Compact at > Auto hands the window back to Claude Code: a size saved before goes too, through /autocompact auto; Your default only drops the chat\'s own point (owner case 2026-12-22)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const ran: Array<string> = []
+  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, engineAt: 367_000, engineSource: 'settings' }
+  wire(on, opts)
+  on('command.run', (_: unknown, e: { command: string; args: string }) => {
+    ran.push(`${e.command} ${e.args}`)
+    Object.assign(opts, { engineAt: 967_000, engineSource: 'model-default' }) // as Claude Code 2.1.354 answers after it
+    return { text: '' }
+  })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  for (const surface of ['desktop', 'terminal']) {
+    Object.assign(opts, { engineAt: 367_000, engineSource: 'settings' })
+    ran.length = 0
+    const panel = await $.ui.mount({ ...PANEL, surface })
+    await panel.press({ key: 'router-tab-settings' })
+    const isPicked = async (k: string) => (await panel.find({ key: `router-compact-dot-${k}` }))?.props.variant === 'primary'
+    expect(await panel.find({ type: 'Text', text: 'Your default: 367K' })).toBeTruthy()
+    expect([await isPicked('mine'), await isPicked('auto')]).toEqual([true, false]) // a saved size is never shown as auto
+    if (surface === 'desktop') {
+      await panel.press({ key: 'router-compact-dot-300000' })
+      expect([await isPicked('300000'), await isPicked('mine')]).toEqual([true, false])
+      await panel.press({ key: 'router-compact-dot-mine' })
+      expect(await isPicked('mine')).toBe(true)
+      await panel.press({ key: 'router-compact-dot-300000' })
+    }
+    expect(ran).toEqual([]) // nothing of Claude Code's changed yet
+    await panel.press({ key: 'router-compact-dot-auto' })
+    expect(ran).toEqual(['autocompact auto'])
+    expect(await panel.find({ type: 'Text', text: 'Auto: 967K' })).toBeTruthy()
+    expect([await isPicked('auto'), await panel.find({ key: 'router-compact-dot-mine' })].map(Boolean)).toEqual([true, false])
+    await panel.press({ key: 'router-compact-dot-auto' })
+    expect(ran.length).toBe(1) // already auto: nothing to run
+    await panel.unmount()
+  }
 })
 
 test('the Compact at slider has a scale every 100K: every tick labelled when there is room, fewer when narrow, none cut or touching (owner ask 2026-11-26)', { timeoutMs: 20_000 }, async () => {
@@ -2743,7 +2786,7 @@ test('the Compact at slider: a press at the left end picks the smallest point, a
   const slider = (await panel.find({ type: 'Client' }))?.props.props as SliderProps
   expect(slider.value).toBe(1_000_000) // nothing picked: Claude Code's own window
   await panel.pointer({ type: 'down', x: 0, y: 0, button: 'left', in: 'router-compact-slider' })
-  expect(await panel.find({ type: 'Text', text: /Claude Code's own/ })).toBeTruthy() // a drag alone saves nothing
+  expect(await panel.find({ type: 'Text', text: 'Auto: 1000K' })).toBeTruthy() // a drag alone saves nothing
   await panel.pointer({ type: 'up', x: 0, y: 0, button: 'left', in: 'router-compact-slider' })
   expect(await panel.find({ type: 'Text', text: `${Math.round(slider.min / 1000)}K` })).toBeTruthy() // the left end: the smallest point
   await panel.unmount()
@@ -4030,13 +4073,13 @@ for (const everywhere of [true, false]) {
   }
 }
 
-test('panel buttons do what they say: Board writes and opens the page, the widget opens in the rail, Back to Claude Code clears settings.json, Re-check runs the version check', { timeoutMs: 20_000 }, async (engine, on) => {
+test('panel buttons do what they say: Board writes and opens the page, the widget opens in the rail, Re-check runs the version check', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const argv: Array<Array<string>> = []
   const opened: Array<any> = []
   const store = new Map<string, unknown>()
-  const files: Record<string, string> = { '/home/.claude/settings.json': JSON.stringify({ theme: 'dark', autoCompactWindow: 150_000 }) }
-  wire(on, { sent: [], argv, opened, store, files, engineAt: 150_000, tokens: 5_000 })
+  const files: Record<string, string> = {}
+  wire(on, { sent: [], argv, opened, store, files, tokens: 5_000 })
   on('ui.toast', () => ({ value: undefined }))
   on('ui.close', () => ({ value: undefined }))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
@@ -4048,8 +4091,6 @@ test('panel buttons do what they say: Board writes and opens the page, the widge
   await panel.press({ key: 'router-widget' })
   expect(store.get('widget')).toBe(true)
   expect(opened.some(o => o.placement === 'widget')).toBe(true)
-  await panel.press({ key: 'router-compact-default-clear' })
-  expect(JSON.parse(files['/home/.claude/settings.json']!)).toEqual({ theme: 'dark' })
   const before = argv.length
   await panel.press({ key: 'router-recheck' })
   expect(argv.length).toBeGreaterThan(before)
@@ -4188,9 +4229,9 @@ test("a resumed chat gets its own compact point back, and /clear starts the new 
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
   await panel.press({ key: 'router-tab-settings' })
-  expect(await panel.find({ key: 'router-compact-off' })).toBeTruthy() // "Use Claude Code's" shows only under a point of the chat's own
+  expect(await panel.find({ type: 'Text', text: '150K' })).toBeTruthy()
   await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
-  expect(await panel.find({ key: 'router-compact-off' })).toBeFalsy()
+  expect(await panel.find({ type: 'Text', text: /^Auto: / })).toBeTruthy()
   await panel.unmount()
 })
 
