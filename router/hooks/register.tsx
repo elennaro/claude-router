@@ -17,7 +17,7 @@ import {
   classifyPlan, isCacheBreak, merge, settleAnswers, readLabel, prices, rank, setPrices, briefHash, isHarder, needsSecondSample, spawnPick, withoutRouter,
   type Mood, longRun, moodPrompt, moodSystem, parseMood, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
   AWAKE_HOURS, AWAKE_MIN, AWAKE_PING_MS, AWAKE_TEXT, AWAY_COMPACT, awakeNext, isNudgeReply, type Gap, GAPS_KEPT, returnCurve, nudgePays, backAtAll, writeOverRead, doneSystem, donePrompt, parseDone, COMPACT_KEEP, COMPACT_OUT, compactUsd, compactsFirst,
-  cheapestPoint, engineCompactAt, compactPoints, compactTone, compactStepUsd,
+  cheapestPoint, engineCompactAt, ENGINE_WINDOW_MIN, engineWindowFor, compactPoints, compactTone, compactStepUsd,
   SIZED, briefPaths, bucket, sizeOf, cacheSheet, PASTE_MIN, estTokens, keepsRaw, pasteModel, pasteSystem, pastePrompt, offloaded,
 } from './policy'
 import { type BandPart, type Cell, DESK_PAD, NAMES, TOOL_NAMES, about, addWhy, awayWords, bandFit, cacheClock, minutesLeft, coldWords, whyWords, barsSvg, boardHtml, cardLayout, hitPct, switchCost, svgSize, isExtra, modelColor, money, shade, net, netPct, netWords, planFmt, planRate, savedUsd, statsSvg, toneColor, withMode } from './view'
@@ -148,6 +148,7 @@ type State = {
   awakeStop: '' | 'done' | 'unlikely' // why keep-awake stopped early in this idle stretch
   ownPrompt: boolean // the running turn came from the person's own message (not a notification or a peer)
   openTurn: string // the main chat's turn still running ('' when idle): keep-awake waits while one is open
+  windowAsk?: number | 'auto' // a compaction window on its way to Claude Code (it takes commands between turns)
   waiting?: { model: string | null; label: string; how?: How }  // a switch button pressed during a turn: it runs when the turn ends
   ownSwitch?: string // the family our own /model is moving to: its model-switch event is ours, not the person's
   answered?: number // the chat's answered turns: a long chat compacts before a model switch
@@ -1027,11 +1028,25 @@ async function autoCompact($: EngineInterface, s: State) {
 
 // Claude Code's compaction window for this model, in every chat: 'auto' (it picks) or a size. Its own /autocompact keeps it
 // per model, where the older top-level autoCompactWindow in settings.json no longer reaches (owner case 2026-12-22).
-async function setEngineWindow($: EngineInterface, to: number | 'auto'): Promise<boolean> {
-  const isSet = await $.command.run({ command: 'autocompact', args: String(to) }).then(() => true, () => false)
-  if (!isSet) $.ui.toast(`router: Claude Code did not take it. Type /autocompact ${to}; if there is no such command, update Claude Code`)
-  $.ui.invalidate('ui.render')
-  return isSet
+// A refusal may come back as plain text, so what counts is the window it reports after. It runs apart from the press,
+// since a command waits for the turn's end and the panel would not redraw meanwhile. `point`: this chat's own, dropped
+// once Claude Code compacts there itself.
+function askEngineWindow($: EngineInterface, s: State, to: number | 'auto', point?: number) {
+  if (s.windowAsk === to) return
+  s.windowAsk = to
+  $.clock.after(0, async () => {
+    const now = async () => (await $.session.usage({ breakdown: 'summary' }).catch(() => undefined))?.context.breakdown
+    const isEnv = (await now())?.autocompactSource === 'env'
+    const said = isEnv ? '' : await $.command.run({ command: 'autocompact', args: String(to) }).then(r => r.text ?? '', () => '')
+    if (s.windowAsk !== to) return // a later press took over
+    s.windowAsk = undefined
+    const bd = await now()
+    const isSet = !!bd && !isEnv && (to === 'auto' ? bd.autocompactSource !== 'settings' : bd.autocompactSource === 'settings' && bd.rawMaxTokens === to)
+    if (isEnv) $.ui.toast('router: CLAUDE_CODE_AUTO_COMPACT_WINDOW sets this window. Remove that variable to change it here')
+    else if (!isSet) $.ui.toast(`router: Claude Code did not take it. ${said.slice(0, 100) || `Type /autocompact ${to}, or update Claude Code`}`)
+    else if (point && await compactAtSetting($) === point) await setOwnCompactAt($, s.session, null)
+    $.ui.invalidate('ui.render')
+  })
 }
 
 // Training data (Settings > Training, off by default): one row per switch the router makes, or per main turn it kept as
@@ -2244,11 +2259,14 @@ export const register: Register = on => {
     // Compact at: this chat's own point (the router compacts it between turns), on a slider coloured by cost
     const at = await compactAtSetting($)
     const isSized = bd?.autocompactSource === 'settings' || bd?.autocompactSource === 'env' // a size of the person's own, not auto
-    const engineAt = engineCompactAt(bd?.autoCompactThreshold, isSized, limit)
+    const isEngineOff = bd?.isAutoCompactEnabled === false // auto-compact switched off in Claude Code: only this chat's own point compacts
+    const engineAt = isEngineOff ? limit : engineCompactAt(bd?.autoCompactThreshold, isSized, limit)
+    const ownWindow = engineWindowFor(at ?? 0, limit)
     const compactPick = at ? String(at) : isSized ? 'mine' : 'auto'
     const pickCompact = async (v: string) => {
       await setOwnCompactAt($, s.session, Number(v) || null)
-      if (v === 'auto' && isSized) await setEngineWindow($, 'auto')
+      if (v === 'auto' && (isSized || s.windowAsk)) askEngineWindow($, s, 'auto')
+      $.ui.invalidate('ui.render')
     }
     const wholes: Array<[string, string]> = [['auto', 'Auto'], ...(isSized ? [['mine', 'Your default'] as [string, string]] : [])]
     const growth = chatGrowth(s) ?? s.keptGrowth
@@ -2260,7 +2278,7 @@ export const register: Register = on => {
     const zones: Array<[number, string]> = []
     for (let v = min; v <= limit; v += step) { const c = look(v); const z = zones[zones.length - 1]; if (z && z[1] === c) z[0] = v; else zones.push([v, c]) }
     const value = Math.min(limit, Math.max(min, at ?? engineAt))
-    const marks: Array<[number, string, string]> = [[engineAt, '│', '#8a8f98'], ...(best ? [[best, '★', '#4f9a5c'] as [number, string, string]] : []), ...(cached ? [[s.lastContext, '▲', '#5b8def'] as [number, string, string]] : [])]
+    const marks: Array<[number, string, string]> = [...(isEngineOff ? [] : [[engineAt, '│', '#8a8f98'] as [number, string, string]]), ...(best ? [[best, '★', '#4f9a5c'] as [number, string, string]] : []), ...(cached ? [[s.lastContext, '▲', '#5b8def'] as [number, string, string]] : [])]
     const sliderProps: SliderProps = { min, max: limit, step, value, zones, marks }
     const Client = 'Client' in el ? el.Client : undefined
     const Select = 'Select' in el ? el.Select : undefined
@@ -2278,13 +2296,13 @@ export const register: Register = on => {
           : []
     const src = bd?.autocompactSource === 'env' ? ' (CLAUDE_CODE_AUTO_COMPACT_WINDOW)' : bd?.autocompactSource === 'settings' ? ' (your settings.json)' : ''
     // one Text a mark, so a narrow panel wraps between marks, never inside one; no "now" mark before anything is cached
-    const legend = [cached ? `▲ now ${kt(s.lastContext)}` : '', best ? `★ cheapest ${kt(best)}` : '', `│ Claude Code ${kt(engineAt)}${src}`].filter(Boolean)
+    const legend = [cached ? `▲ now ${kt(s.lastContext)}` : '', best ? `★ cheapest ${kt(best)}` : '', isEngineOff ? '' : `│ Claude Code ${kt(engineAt)}${src}`].filter(Boolean)
     const here = at ?? engineAt
     const grows = growth === undefined ? "" : growth < 1000 ? `${Math.round(growth / 10) * 10} tokens` : kt(growth) // "0K" read as no growth; the house style has no decimals on K
     const acCost = growth === undefined
       ? 'The cheapest point shows after a few steps.'
       : `Compacting at ${kt(here)}: ${about(compactStepUsd(model, here, growth))} a step${best && best !== here ? `; at ${kt(best)}: ${about(compactStepUsd(model, best, growth))}` : ''}. This chat grows ${grows} a step.`
-    const reach = at && at >= engineAt ? `Claude Code compacts at ${kt(engineAt)} first: make ${kt(at)} your default to reach it.` : ''
+    const reach = at && at >= engineAt && !isEngineOff ? `Claude Code compacts at ${kt(engineAt)} first: make ${kt(at)} your default to reach it.` : ''
 
     return page([
       heading('router-h-chat', 'This chat', 'kept after a restart'),
@@ -2313,14 +2331,15 @@ export const register: Register = on => {
       field('router-chat-awake', 'Keep awake', [...choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on')), note('Wins over Everywhere.')]),
       field('router-compact', 'Compact at', (
         <Box key="router-compact-col" flexDirection="column" flexShrink={1} {...(e.surface === 'desktop' ? { gap: 1 } : {})}>
-          <Text key="router-compact-value" bold>{at ? kt(at) : `${isSized ? 'Your default' : 'Auto'}: ${kt(engineAt)}`}</Text>
+          <Text key="router-compact-value" bold>{at ? kt(at) : isEngineOff ? 'Off in Claude Code' : `${isSized ? 'Your default' : 'Auto'}: ${kt(engineAt)}`}</Text>
           {slider}
           <Box flexDirection="column">
             <Box key="router-compact-legend" flexDirection="row" flexWrap="wrap" columnGap={2}>{legend.map(t => <Text key={t} dimColor wrap="wrap">{t}</Text>)}</Box>
             <Text dimColor wrap="wrap">{acCost}</Text>
             {!!reach && <Text color="warning" wrap="wrap">{reach}</Text>}
+            {!!s.windowAsk && <Text dimColor wrap="wrap">Claude Code takes the change when this turn ends.</Text>}
           </Box>
-          {!!at && <Box key="router-compact-default"><Button key="router-compact-default-set" plain label={`Make ${kt(at)} my default for ${pretty(family(model))}`} onPress={async () => { if (await setEngineWindow($, at)) await setOwnCompactAt($, s.session, null) }} /></Box>}
+          {!!at && !isEngineOff && ownWindow >= ENGINE_WINDOW_MIN && <Box key="router-compact-default"><Button key="router-compact-default-set" plain label={`Make ${kt(at)} my default for ${pretty(await $.session.model())}`} onPress={() => { askEngineWindow($, s, ownWindow, at); $.ui.invalidate('ui.render') }} /></Box>}
         </Box>
       )),
       ...(f.m.isProject

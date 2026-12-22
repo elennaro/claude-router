@@ -305,7 +305,7 @@ async function end($: any) {
   await $.session.end({ reason: 'other', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
 }
 
-function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
+function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -349,7 +349,7 @@ function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean;
   on('prompt.submit', (_: unknown, e: { text: string; origin?: { kind: string } }) => { if (e.origin?.kind === 'plugin') opts.nudges?.push(e); return { text: e.text } })
   on('model.complete', (_: unknown, e: { system?: string }) => { opts.asked && opts.asked.n++; return { value: { isAnswered: true, text: (typeof opts.haiku === 'function' ? opts.haiku(e) : opts.haiku) ?? 'default 0.9', usage: USAGE } } })
   // tokens set = a chat already under way (no first-prompt pick); unset = a new chat
-  on('session.usage', () => ({ value: { startedAt: 0, context: { window: opts.window ?? 200_000, ...(opts.engineAt ? { breakdown: { autoCompactThreshold: opts.engineAt, rawMaxTokens: opts.rawMax ?? opts.window, autocompactSource: opts.engineSource ?? 'settings' } } : {}), ...(opts.tokens === undefined ? {} : { tokens: opts.tokens }) }, rateLimits: opts.rateLimits ?? [] } }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: opts.window ?? 200_000, ...(opts.engineAt ? { breakdown: { autoCompactThreshold: opts.engineAt, rawMaxTokens: opts.rawMax ?? opts.window, autocompactSource: opts.engineSource ?? 'settings', isAutoCompactEnabled: !opts.engineOff } } : {}), ...(opts.tokens === undefined ? {} : { tokens: opts.tokens }) }, rateLimits: opts.rateLimits ?? [] } }))
   on('turn.step', async function* (_: unknown, e: { effort?: unknown; model: string; turnId: string; index: number }) {
     opts.sent.push(e.effort)
     opts.models?.push(e.model)
@@ -2650,10 +2650,11 @@ test('auto-compact Settings: the slider is coloured by cost and marks the cheape
   const ran: Array<string> = []
   const toasts: Array<string> = []
   let isOld = true // a Claude Code with no /autocompact
-  const opts = { sent: [] as Array<unknown>, read: 150_000, write: 0, window: 1_000_000 }
+  const opts = { sent: [] as Array<unknown>, read: 150_000, write: 0, window: 1_000_000, ownClock: true, engineAt: 967_000, rawMax: 1_000_000, engineSource: 'model-default' }
   wire(on, opts)
+  const clock = mock.clock(on, { now: 1_000 })
   on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
-  on('command.run', (_: unknown, e: { command: string; args: string }) => { if (isOld) throw new Error('unknown command'); ran.push(`${e.command} ${e.args}`); return { text: '' } })
+  on('command.run', (_: unknown, e: { command: string; args: string }) => { if (isOld) throw new Error('unknown command'); ran.push(`${e.command} ${e.args}`); Object.assign(opts, { engineAt: 400_000, rawMax: 433_000, engineSource: 'settings' }); return { text: '' } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'terminal' }) // a terminal: the text slider
   await band.press({ key: 'router-settings' })
@@ -2672,11 +2673,13 @@ test('auto-compact Settings: the slider is coloured by cost and marks the cheape
   await band.panel.post({ value: 400_000 }, { in: 'router-compact-slider' })
   expect(await band.find({ type: 'Text', text: '400K' })).toBeTruthy()
   await band.press({ key: 'router-compact-default-set' })
-  expect(toasts.some(t => t.includes('Type /autocompact 400000'))).toBe(true)
+  await clock.advance(1)
+  expect(toasts.some(t => t.includes('Type /autocompact 433000'))).toBe(true)
   expect(await band.find({ type: 'Text', text: '400K' })).toBeTruthy() // it failed: the chat keeps its own point
   isOld = false
   await band.press({ key: 'router-compact-default-set' })
-  expect(ran).toEqual(['autocompact 400000'])
+  await clock.advance(1)
+  expect(ran).toEqual(['autocompact 433000']) // 33K over: Claude Code compacts that far under its window
   expect(await band.find({ key: 'router-compact-default-set' })).toBeFalsy() // Claude Code compacts there now, so the chat's own point is gone
   await band.unmount()
 })
@@ -2705,11 +2708,103 @@ test("where Claude Code compacts: a saved size as reported, auto on a 1M model a
   expect(engineCompactAt(187_000, false, 200_000)).toBe(187_000) // a 200K model
 })
 
+// The Compact at row's own words (the kit finds a Text by its text, not by its key)
+const compactRow = async (p: any): Promise<string> => ((await p.find({ type: 'Text', text: /^(Auto: |Your default: )?\d+K$/ }))?.children ?? []).join('')
+
+test('Compact at, when Claude Code refuses: a size set by the variable is never sent, a refusal in plain text keeps the chat\'s point and is shown, a size under its minimum is not offered', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const ran: Array<string> = []
+  const toasts: Array<string> = []
+  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, engineAt: 467_000, engineSource: 'env', ownClock: true }
+  wire(on, opts)
+  const clock = mock.clock(on, { now: 1_000 })
+  on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+  on('command.run', (_: unknown, e: { command: string; args: string }) => { ran.push(e.args); return { text: "Couldn't save your choice" } })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  const press = async (key: string) => { await panel.press({ key }); await clock.advance(1) }
+  await press('router-tab-settings')
+  await press('router-compact-dot-auto')
+  await press('router-compact-dot-300000')
+  await press('router-compact-default-set')
+  expect(ran).toEqual([])
+  expect(toasts.filter(t => t.includes('CLAUDE_CODE_AUTO_COMPACT_WINDOW')).length).toBe(2)
+  expect(await compactRow(panel)).toBe('300K')
+  opts.engineSource = 'settings'
+  await press('router-compact-default-set')
+  expect(ran).toEqual(['333000'])
+  expect(toasts.at(-1)).toContain("Couldn't save your choice")
+  expect(await compactRow(panel)).toBe('300K')
+  toasts.length = 0
+  await press('router-compact-dot-auto')
+  expect(toasts.at(-1)).toContain("Couldn't save your choice") // still a saved size: auto was refused too
+  await panel.unmount()
+  Object.assign(opts, { window: 200_000, engineAt: 167_000 })
+  const small = await $.ui.mount({ ...PANEL, surface: 'terminal' })
+  await small.press({ key: 'router-tab-settings' })
+  await small.post({ value: 60_000 }, { in: 'router-compact-slider' })
+  expect(await compactRow(small)).toBe('60K')
+  expect(await small.find({ key: 'router-compact-default-set' })).toBeFalsy()
+  await small.unmount()
+})
+
+test('Compact at, pressed while Claude answers: the last press wins, a point picked meanwhile stays, and the panel says the change waits', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const ran: Array<string> = []
+  const waiting: Array<() => void> = []
+  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, engineAt: 967_000, rawMax: 1_000_000, engineSource: 'model-default', ownClock: true }
+  wire(on, opts)
+  const clock = mock.clock(on, { now: 1_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('command.run', async (_: unknown, e: { command: string; args: string }) => {
+    ran.push(e.args)
+    await new Promise<void>(r => waiting.push(r)) // queued until the turn ends
+    Object.assign(opts, e.args === 'auto' ? { engineAt: 967_000, rawMax: 1_000_000, engineSource: 'model-default' } : { engineAt: Number(e.args) - 33_000, rawMax: Number(e.args), engineSource: 'settings' })
+    return { text: '' }
+  })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  const isQueued = async () => !!(await panel.find({ type: 'Text', text: /takes the change when this turn ends/ }))
+  const until = async (ok: () => Promise<boolean>) => { for (let i = 0; i < 300; i++) if (await ok()) return; expect('waited').toBe('done') }
+  const press = async (key: string, runs: number) => { await panel.press({ key }); void clock.advance(1); await until(async () => (await isQueued(), ran.length === runs)) }
+  const endTurn = async () => { for (const r of waiting.splice(0)) r(); await until(async () => !(await isQueued())) }
+  await panel.press({ key: 'router-tab-settings' })
+  await press('router-compact-dot-400000', 0)
+  await press('router-compact-default-set', 1)
+  expect(await isQueued()).toBe(true)
+  await press('router-compact-default-set', 1) // the same press again queues nothing
+  await press('router-compact-dot-auto', 2)
+  await endTurn()
+  expect(ran).toEqual(['433000', 'auto'])
+  expect(await compactRow(panel)).toBe('Auto: 367K')
+  await press('router-compact-dot-400000', 2)
+  await press('router-compact-default-set', 3)
+  await press('router-compact-dot-300000', 3)
+  await endTurn()
+  expect(await compactRow(panel)).toBe('300K')
+  await panel.unmount()
+})
+
+test('Compact at with auto-compact switched off in Claude Code: the panel says so, and promises no point it would compact at', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  wire(on, { sent: [], tokens: 5_000, window: 1_000_000, engineAt: 967_000, engineSource: 'auto', engineOff: true })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  await panel.press({ key: 'router-tab-settings' })
+  expect(await panel.find({ type: 'Text', text: 'Off in Claude Code' })).toBeTruthy()
+  expect(await panel.find({ type: 'Text', text: /│ Claude Code/ })).toBeFalsy()
+  await panel.press({ key: 'router-compact-dot-400000' })
+  expect(await panel.find({ type: 'Text', text: /your default to reach it/ })).toBeFalsy()
+  expect(await panel.find({ key: 'router-compact-default-set' })).toBeFalsy()
+  await panel.unmount()
+})
+
 test('Compact at > Auto hands the window back to Claude Code: a size saved before goes too, through /autocompact auto; Your default only drops the chat\'s own point (owner case 2026-12-22)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const ran: Array<string> = []
-  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, engineAt: 467_000, engineSource: 'settings' }
+  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, engineAt: 467_000, engineSource: 'settings', ownClock: true }
   wire(on, opts)
+  const clock = mock.clock(on, { now: 1_000 })
   on('command.run', (_: unknown, e: { command: string; args: string }) => {
     ran.push(`${e.command} ${e.args}`)
     Object.assign(opts, { engineAt: 967_000, engineSource: 'model-default' }) // what the API says on auto, though it compacts at 367K
@@ -2733,10 +2828,12 @@ test('Compact at > Auto hands the window back to Claude Code: a size saved befor
     }
     expect(ran).toEqual([]) // nothing of Claude Code's changed yet
     await panel.press({ key: 'router-compact-dot-auto' })
+    await clock.advance(1)
     expect(ran).toEqual(['autocompact auto'])
     expect(await panel.find({ type: 'Text', text: 'Auto: 367K' })).toBeTruthy()
     expect([await isPicked('auto'), await panel.find({ key: 'router-compact-dot-mine' })].map(Boolean)).toEqual([true, false])
     await panel.press({ key: 'router-compact-dot-auto' })
+    await clock.advance(1)
     expect(ran.length).toBe(1) // already auto: nothing to run
     await panel.unmount()
   }
@@ -2798,6 +2895,10 @@ test('the Compact at slider: a press at the left end picks the smallest point, a
   expect(await panel.find({ type: 'Text', text: 'Auto: 367K' })).toBeTruthy() // a drag alone saves nothing
   await panel.pointer({ type: 'up', x: 0, y: 0, button: 'left', in: 'router-compact-slider' })
   expect(await panel.find({ type: 'Text', text: `${Math.round(slider.min / 1000)}K` })).toBeTruthy() // the left end: the smallest point
+  await panel.press({ key: 'router-compact-dot-auto' })
+  expect(await panel.find({ type: 'Text', text: 'Auto: 367K' })).toBeTruthy()
+  await panel.key({ key: 'return', in: 'router-compact-slider' })
+  expect(await compactRow(panel)).toBe('367K') // Enter sends where the knob is now, not the old drag
   await panel.unmount()
 })
 

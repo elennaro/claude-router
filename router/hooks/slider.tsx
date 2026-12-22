@@ -73,14 +73,16 @@ const Slider: ClientModule<SliderProps, SliderState> = (p, surface) => {
   const colOf = (v: number) => Math.round(((v - p.min) / span) * (cols - 1))
   const valOf = (x: number) => snap(p.min + (Math.min(cols - 1, Math.max(0, x)) / (cols - 1)) * span)
   const at = surface.state?.at ?? p.value
+  // once sent, the value shown is the one Settings holds: a kept position would outlive a press on Auto
+  const send = (value: number) => { surface.setState({ at: undefined }); surface.post({ value }) }
   surface.onPointer(e => {
     const x = e.fine?.x ?? e.x
     if (e.type === 'down' || (e.type === 'move' && e.button)) surface.setState({ at: valOf(x) })
-    if (e.type === 'up') surface.post({ value: valOf(x) })
+    if (e.type === 'up') send(valOf(x))
   })
   surface.onKey(key => {
     if (key.key === 'left' || key.key === 'right') surface.setState({ at: snap(at + (key.key === 'left' ? -p.step : p.step)) })
-    if (key.key === 'return') surface.post({ value: at })
+    if (key.key === 'return') send(at)
   })
   const colour = (v: number) => (p.zones.find(z => v <= z[0]) ?? p.zones[p.zones.length - 1])?.[1]
   const knob = colOf(at)

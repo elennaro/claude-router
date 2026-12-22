@@ -732,7 +732,11 @@ export function coldMath(model: string, cache: number) {
 // Where Claude Code compacts by itself. On auto the plugin API reports the whole 1M window (2.1.354), while /context,
 // /autocompact and the docs say a 400K window, which compacts at about 367K (checked 2026-12-22).
 // shortcut: that one number is written here, drop it when the API reports the auto window itself
-const AUTO_COMPACT_AT = 367_000
+const ENGINE_RESERVE = 33_000 // Claude Code compacts this far under its window (400K: 367K, 1M: 967K)
+const AUTO_COMPACT_AT = 400_000 - ENGINE_RESERVE
+export const ENGINE_WINDOW_MIN = 100_000 // the smallest /autocompact takes
+// The window to ask Claude Code for, so that it compacts at `at`.
+export const engineWindowFor = (at: number, limit: number) => Math.min(at + ENGINE_RESERVE, limit)
 export function engineCompactAt(reported: number | undefined, isSized: boolean, limit: number): number {
   const at = reported ?? limit
   return !isSized && limit >= 1_000_000 && at > limit * 0.9 ? AUTO_COMPACT_AT : at

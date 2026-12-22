@@ -31,7 +31,7 @@ commit, and is reviewed by `router-reviewer` against that skill before the next 
 | `effort.ts` | the effort of each step as a pure `decideEffort(inputs)`; the cache guard and its pause; band arrows | effort half of `turn.step`, `guardCache`, `adjustEffort`, `pinEffort` |
 | `chat-model.ts` | the chat's model: first-prompt pick, quick turns, switches, the queued switch, picker sync, Move | `stepModel`, `switchChat`, `wait`, `runWaiting`, `syncPicker`, `pickModel`, `moveModel`, model half of `turn.step` |
 | `keep-awake.ts` | timer, nudges, stop checks, away compaction, cold offer, idle gaps | `arm`, `tick`, `armCold`, `awayCompact`, `awakeStop`, `isDone`, `coldOffer`, `gapsOf`, `putGap`, `resumeAwake`, `rearmAwake` |
-| `compaction.ts` | compacting: now, at the chat's own point, the engine's window | `compactChat`, `autoCompact`, `setCompactAt`, `setDefaultWindow`, `session.compact` hook |
+| `compaction.ts` | compacting: now, at the chat's own point, the engine's window | `compactChat`, `autoCompact`, `setCompactAt`, `setEngineWindow`, `session.compact` hook |
 | `classify.ts` | task class: rules, Haiku samples, mood, session check, tips | `haiku`, `classify`, `mood`, `sessionCheck`, `suggest`, `unhappyTip`, `prompt.submit` body |
 | `agents.ts` | subagent routing and its memory across restarts | `agent.spawn` hook, `briefClass`, `definition`, `agentMemory`, `keepAgents`, `restoreAgents` |
 | `ledger.ts` | spend rows and savings (on top of `db.ts`) | `stamp`, `later`, `flush`, `record`, `bookSaving`, `takeBack`, `countAgent`, `logSwitch`, `rateSwitch` |
