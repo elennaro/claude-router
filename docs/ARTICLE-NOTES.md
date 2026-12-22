@@ -176,9 +176,22 @@ What it means:
   anonymized, to tune which raises pay.
 - Compared with the eval's 1.21x spend, real use came out at 1.02x: closer to the baseline than the evals predicted.
 
+## 0.9.30 to 0.9.36: the ledger picks what to cut, and new models arrive (2026-12-22)
+
+- 17 days of the `efforts` table: all spend 5% over no router, the main chat 8.5% over. Nearly all of the extra was
+  classes raised from medium to high. Two of them, critique and architecture, were almost half of it.
+- Two sets of answers already paid for said high was not provably better than medium there, so both went to medium.
+  The free replay: spend 122% to 117% of always Opus medium, quality +15.6% to +15.0%, inside the noise.
+- The same change dropped two production reviews sent to subagents below Opus high, because "review" reads as critique.
+  A replay gate caught it before release. Lesson: a class is a word, and one word covers two jobs.
+- Opus 5.6 and Sonnet 5.6 needed no change to run: the router names families, never versions. Moving a chat to a new
+  version did expose one bug: the version's empty cache was blamed on effort.
+- The effort rules are still the ones measured on 5.5. The run for 5.6 is ready (64 cases, about $23) and was put off
+  for its cost. Lesson: say which model a number was measured on, or the next version quietly inherits it.
+
 ## Numbers to quote (with their source)
 
-- Evals: 283 cases; answers +15.6% better than always Opus medium at 1.21x its spend (`evals/results/report.md`).
+- Evals (5.5 models, 0.9.35 on): 283 cases; answers +15.0% better than always Opus medium at 1.17x its spend (`evals/results/report.md`).
 - Acceptance: Opus medium 85% accepted, Sonnet medium 80%, same 75 cases; per class in `evals/results/accept-report.md`.
 - Ledger before the fixes, 2026-11-19: spend and the no-router figure within 0.3% of each other (the router had
   just started moving work off Opus).
