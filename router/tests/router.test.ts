@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
-  BUILTIN, CLASS_LABELS, adviseSwitch, effortRank, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, compactPoints, compactTone, compactsPer100,
+  BUILTIN, CLASS_LABELS, adviseSwitch, effortRank, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, engineCompactAt, compactPoints, compactTone, compactsPer100,
 } from '../hooks/policy'
 import { everywhereOf, resolveAwake } from '../hooks/chat-settings'
 import { decideEffort, decideModel, modeSwitches, type EffortIn } from '../hooks/decide'
@@ -2668,7 +2668,7 @@ test('auto-compact Settings: the slider is coloured by cost and marks the cheape
   expect(props.zones.find(z => z[0] >= 300_000)?.[1]).toBe('#4f9a5c') // green at the cheapest
   expect(hues.length > 10).toBe(true) // a gradient, not three bands
   expect(await band.find({ type: 'Text', text: /★ cheapest 300K/ })).toBeTruthy()
-  expect(await band.find({ type: 'Text', text: /^Compacting at 1000K: about \$0\.\d\d a step; at 300K: about \$0\.\d\d\. This chat grows 5K a step\.$/ })).toBeTruthy()
+  expect(await band.find({ type: 'Text', text: /^Compacting at 367K: about \$0\.\d\d a step; at 300K: about \$0\.\d\d\. This chat grows 5K a step\.$/ })).toBeTruthy()
   await band.panel.post({ value: 400_000 }, { in: 'router-compact-slider' })
   expect(await band.find({ type: 'Text', text: '400K' })).toBeTruthy()
   await band.press({ key: 'router-compact-default-set' })
@@ -2696,24 +2696,33 @@ test('auto-compact Settings: a point past Claude Code\'s own window can be picke
   await band.unmount()
 })
 
+test("where Claude Code compacts: a saved size as reported, auto on a 1M model at 367K though the API says 967K, any other report as it is", () => {
+  expect(engineCompactAt(967_000, false, 1_000_000)).toBe(367_000)
+  expect(engineCompactAt(undefined, false, 1_000_000)).toBe(367_000)
+  expect(engineCompactAt(967_000, true, 1_000_000)).toBe(967_000) // /autocompact 1M
+  expect(engineCompactAt(467_000, false, 1_000_000)).toBe(467_000) // a window the API does know
+  expect(engineCompactAt(967_000, false, 1_100_000)).toBe(967_000) // under nine tenths: a real report
+  expect(engineCompactAt(187_000, false, 200_000)).toBe(187_000) // a 200K model
+})
+
 test('Compact at > Auto hands the window back to Claude Code: a size saved before goes too, through /autocompact auto; Your default only drops the chat\'s own point (owner case 2026-12-22)', { timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const ran: Array<string> = []
-  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, engineAt: 367_000, engineSource: 'settings' }
+  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, engineAt: 467_000, engineSource: 'settings' }
   wire(on, opts)
   on('command.run', (_: unknown, e: { command: string; args: string }) => {
     ran.push(`${e.command} ${e.args}`)
-    Object.assign(opts, { engineAt: 967_000, engineSource: 'model-default' }) // as Claude Code 2.1.354 answers after it
+    Object.assign(opts, { engineAt: 967_000, engineSource: 'model-default' }) // what the API says on auto, though it compacts at 367K
     return { text: '' }
   })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   for (const surface of ['desktop', 'terminal']) {
-    Object.assign(opts, { engineAt: 367_000, engineSource: 'settings' })
+    Object.assign(opts, { engineAt: 467_000, engineSource: 'settings' })
     ran.length = 0
     const panel = await $.ui.mount({ ...PANEL, surface })
     await panel.press({ key: 'router-tab-settings' })
     const isPicked = async (k: string) => (await panel.find({ key: `router-compact-dot-${k}` }))?.props.variant === 'primary'
-    expect(await panel.find({ type: 'Text', text: 'Your default: 367K' })).toBeTruthy()
+    expect(await panel.find({ type: 'Text', text: 'Your default: 467K' })).toBeTruthy()
     expect([await isPicked('mine'), await isPicked('auto')]).toEqual([true, false]) // a saved size is never shown as auto
     if (surface === 'desktop') {
       await panel.press({ key: 'router-compact-dot-300000' })
@@ -2725,7 +2734,7 @@ test('Compact at > Auto hands the window back to Claude Code: a size saved befor
     expect(ran).toEqual([]) // nothing of Claude Code's changed yet
     await panel.press({ key: 'router-compact-dot-auto' })
     expect(ran).toEqual(['autocompact auto'])
-    expect(await panel.find({ type: 'Text', text: 'Auto: 967K' })).toBeTruthy()
+    expect(await panel.find({ type: 'Text', text: 'Auto: 367K' })).toBeTruthy()
     expect([await isPicked('auto'), await panel.find({ key: 'router-compact-dot-mine' })].map(Boolean)).toEqual([true, false])
     await panel.press({ key: 'router-compact-dot-auto' })
     expect(ran.length).toBe(1) // already auto: nothing to run
@@ -2766,7 +2775,7 @@ test('Compact at on the desktop: a picture with a tick every 100K, the knob at t
   const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
   await panel.press({ key: 'router-tab-settings' })
   expect(await panel.find({ type: 'Client' })).toBeFalsy() // the desktop's font is proportional: no text slider
-  expect((await panel.find({ type: 'Svg' }))?.props.alt).toBe('Compact at 1000K, from 200K to 1000K')
+  expect((await panel.find({ type: 'Svg' }))?.props.alt).toBe('Compact at 367K, from 200K to 1000K')
   const dot = async (k: string) => (await panel.find({ key: `router-compact-dot-${k}` }))
   expect(JSON.stringify((await dot('300000'))?.children)).toContain('300K ★') // the cheapest point says so
   expect((await dot('300000'))?.children?.[0]?.props?.color).toBe('#4f9a5c') // green near the cheapest
@@ -2784,9 +2793,9 @@ test('the Compact at slider: a press at the left end picks the smallest point, a
   const panel = await $.ui.mount({ ...PANEL, surface: 'terminal' })
   await panel.press({ key: 'router-tab-settings' })
   const slider = (await panel.find({ type: 'Client' }))?.props.props as SliderProps
-  expect(slider.value).toBe(1_000_000) // nothing picked: Claude Code's own window
+  expect(slider.value).toBe(367_000) // nothing picked: where Claude Code's auto compacts
   await panel.pointer({ type: 'down', x: 0, y: 0, button: 'left', in: 'router-compact-slider' })
-  expect(await panel.find({ type: 'Text', text: 'Auto: 1000K' })).toBeTruthy() // a drag alone saves nothing
+  expect(await panel.find({ type: 'Text', text: 'Auto: 367K' })).toBeTruthy() // a drag alone saves nothing
   await panel.pointer({ type: 'up', x: 0, y: 0, button: 'left', in: 'router-compact-slider' })
   expect(await panel.find({ type: 'Text', text: `${Math.round(slider.min / 1000)}K` })).toBeTruthy() // the left end: the smallest point
   await panel.unmount()

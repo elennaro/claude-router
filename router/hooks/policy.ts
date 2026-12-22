@@ -729,6 +729,15 @@ export function coldMath(model: string, cache: number) {
   return { resume: rebuildUsd(fam, cache), extra, perStep, payback, pays: payback <= COLD_PAYBACK }
 }
 
+// Where Claude Code compacts by itself. On auto the plugin API reports the whole 1M window (2.1.354), while /context,
+// /autocompact and the docs say a 400K window, which compacts at about 367K (checked 2026-12-22).
+// shortcut: that one number is written here, drop it when the API reports the auto window itself
+const AUTO_COMPACT_AT = 367_000
+export function engineCompactAt(reported: number | undefined, isSized: boolean, limit: number): number {
+  const at = reported ?? limit
+  return !isSized && limit >= 1_000_000 && at > limit * 0.9 ? AUTO_COMPACT_AT : at
+}
+
 // Auto-compact at a chosen point (docs/PLAN-v3.md, the window replay). Measured on two weeks of the owner's transcripts
 // (2026-11-25): a compaction leaves about 113K (median of 195), writes about a 5K summary (median of 683), and the model
 // re-reads about 3K more in the steps after (median; p75 9K). A chat that compacts at T sawtooths between B and T.

@@ -17,7 +17,7 @@ import {
   classifyPlan, isCacheBreak, merge, settleAnswers, readLabel, prices, rank, setPrices, briefHash, isHarder, needsSecondSample, spawnPick, withoutRouter,
   type Mood, longRun, moodPrompt, moodSystem, parseMood, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
   AWAKE_HOURS, AWAKE_MIN, AWAKE_PING_MS, AWAKE_TEXT, AWAY_COMPACT, awakeNext, isNudgeReply, type Gap, GAPS_KEPT, returnCurve, nudgePays, backAtAll, writeOverRead, doneSystem, donePrompt, parseDone, COMPACT_KEEP, COMPACT_OUT, compactUsd, compactsFirst,
-  cheapestPoint, compactPoints, compactTone, compactStepUsd,
+  cheapestPoint, engineCompactAt, compactPoints, compactTone, compactStepUsd,
   SIZED, briefPaths, bucket, sizeOf, cacheSheet, PASTE_MIN, estTokens, keepsRaw, pasteModel, pasteSystem, pastePrompt, offloaded,
 } from './policy'
 import { type BandPart, type Cell, DESK_PAD, NAMES, TOOL_NAMES, about, addWhy, awayWords, bandFit, cacheClock, minutesLeft, coldWords, whyWords, barsSvg, boardHtml, cardLayout, hitPct, switchCost, svgSize, isExtra, modelColor, money, shade, net, netPct, netWords, planFmt, planRate, savedUsd, statsSvg, toneColor, withMode } from './view'
@@ -2242,9 +2242,9 @@ export const register: Register = on => {
     ))
 
     // Compact at: this chat's own point (the router compacts it between turns), on a slider coloured by cost
-    const engineAt = bd?.autoCompactThreshold ?? limit
     const at = await compactAtSetting($)
     const isSized = bd?.autocompactSource === 'settings' || bd?.autocompactSource === 'env' // a size of the person's own, not auto
+    const engineAt = engineCompactAt(bd?.autoCompactThreshold, isSized, limit)
     const compactPick = at ? String(at) : isSized ? 'mine' : 'auto'
     const pickCompact = async (v: string) => {
       await setOwnCompactAt($, s.session, Number(v) || null)
