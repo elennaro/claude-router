@@ -28,6 +28,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.40** Compacting works in the desktop app: **Compact and switch**, **Compact first**, *Move* > *After compact*, this chat's own *Compact at* point and the keep-awake handoff did nothing there, since the app refuses a plugin's direct compaction. They now run Claude Code's own `/compact`.
 - **0.9.39** *Compact at* fixes: a window Claude Code refuses is said, and the chat keeps its own point; **Make it my default** asks for 33K more, so Claude Code compacts at the point you picked; presses during a turn no longer undo a later choice; the row says when auto-compact is off in Claude Code, and when `CLAUDE_CODE_AUTO_COMPACT_WINDOW` decides.
 - **0.9.38** *Compact at* > Auto shows about 367K on 1M models, where Claude Code really compacts, not the 967K its plugin API reports; the note now warns that a point above it is never reached.
 - **0.9.37** *Compact at* > **Auto** now really hands the window to Claude Code: it runs `/autocompact auto`, so a size you saved before goes too, and the row says who set the window (Auto, Your default or this chat's point). **Make it my default** runs `/autocompact <size>`. Before, both used an older setting that Claude Code ignores once a model has a window of its own.

@@ -150,6 +150,7 @@ type State = {
   openTurn: string // the main chat's turn still running ('' when idle): keep-awake waits while one is open
   windowAsk?: number | 'auto' // a compaction window on its way to Claude Code (it takes commands between turns)
   waiting?: { model: string | null; label: string; how?: How }  // a switch button pressed during a turn: it runs when the turn ends
+  compactions: number // the main chat's compactions so far, whoever asked: tells our own /compact went through
   ownSwitch?: string // the family our own /model is moving to: its model-switch event is ours, not the person's
   answered?: number // the chat's answered turns: a long chat compacts before a model switch
   effortMine?: boolean // the person changed the picker's effort in this chat: it stays theirs
@@ -601,15 +602,12 @@ async function sessionCheck($: EngineInterface, s: State, trigger: string) {
 // a terminal button is one line of text, and a blank line there would read as a break (tests/uikit.ts wrapGapIssues).
 const rowAir = (e: { surface?: string }) => (e.surface === 'desktop' ? { rowGap: 1 } : {})
 
-// Our own compaction (our compact hook skips it): false when the engine skipped it.
-async function compactChat($: EngineInterface, s: State, skipped: string, instructions = 'Keep the goal, the plan, open tasks, decisions made, file paths and the next step.'): Promise<boolean> {
-  const r = await $.session.compact({ instructions })
-  if ('skip' in r && r.skip) { $.ui.toast(`Compaction was skipped (${r.skip})${skipped}`); return false }
-  s.prev = NO_PREV
-  s.lastContext = 0
-  s.seg = { ctx: 0, steps: 0 }
-  await forgetLast($, s)
-  return true
+// Our own compaction, as /compact: the engine's direct call ($.session.compact) is always refused in the desktop app
+// (owner case 2026-12-23). Our session.compact hook counts it and resets the sizes; no count means Claude Code said no.
+async function compactChat($: EngineInterface, s: State, instructions = 'Keep the goal, the plan, open tasks, decisions made, file paths and the next step.') {
+  const before = s.compactions
+  const { text } = await $.command.run({ command: 'compact', args: instructions })
+  if (s.compactions === before) throw new Error(text?.trim().slice(0, 100) || 'Claude Code did not compact this chat')
 }
 
 // Keep awake: 50 minutes after each main step (a nudge's too), nudge the chat so its cache stays warm, until the away
@@ -675,11 +673,11 @@ async function armCold($: EngineInterface, s: State, model: string, now: number)
 async function awayCompact($: EngineInterface, s: State): Promise<boolean> {
   s.switching = true
   try {
-    if (!(await compactChat($, s, '', AWAY_COMPACT))) return false
+    await compactChat($, s, AWAY_COMPACT)
     const stop = s.awakeStop || undefined
     await update($, away, (a): Away => ({ ...a, pings: a?.pings ?? 0, usd: a?.usd ?? 0, rebuild: a?.rebuild ?? 0, compacted: true, ...(stop ? { stop } : {}) }))
     return true
-  } catch { return false /* a turn started meanwhile: that turn's step re-arms the timer */ } finally { s.switching = false }
+  } catch { return false /* refused: the next step re-arms the timer */ } finally { s.switching = false }
 }
 
 // Idle gaps, across sessions (the plugin's store): the open one per chat is replaced when it closes.
@@ -733,7 +731,7 @@ async function switchChat($: EngineInterface, s: State, model: string | null, is
   if (s.openTurn) return wait($, s, { model, label, ...(how ? { how } : {}) })
   s.switching = true
   try {
-    if (label.startsWith('Compact') && !(await compactChat($, s, model ? '; the model stays' : ''))) return
+    if (label.startsWith('Compact')) await compactChat($, s)
     if (model === null) return void (await update($, cold, () => null))
     await update($, chat, (c): ChatModel => ({ ...c, model, by: how?.by ?? 'you', routed: true, from: c.routed ? (c.from ?? null) : (c.model ?? from) }))
     await update($, advice, () => null)
@@ -1022,8 +1020,9 @@ async function autoCompact($: EngineInterface, s: State) {
   const was = s.lastContext
   s.switching = true
   try {
-    if (await compactChat($, s, '')) $.ui.toast(`Compacted this chat at ${Math.round(was / 1000)}K (your point: ${at / 1000}K)`)
-  } catch { /* a turn started meanwhile: the next turn's end tries again */ } finally { s.switching = false }
+    await compactChat($, s)
+    $.ui.toast(`Compacted this chat at ${Math.round(was / 1000)}K (your point: ${at / 1000}K)`)
+  } catch { /* refused: the next turn's end tries again */ } finally { s.switching = false }
 }
 
 // Claude Code's compaction window for this model, in every chat: 'auto' (it picks) or a size. Its own /autocompact keeps it
@@ -1338,7 +1337,7 @@ export const register: Register = on => {
     hasClassified: false, hadClass: false, aside: false, asideAgents: new Set(), unavailable: new Set(), headless: false, agentEffort: new Map(), defs: new Map(),
     prev: NO_PREV, lastContext: 0, mainSteps: 0, mainOut: 0, baseEffort: '', rerouted: 0, lastRerouted: '', lastSwitch: '', lastEffortSwitch: '', lastQuick: '', promptText: '', turnRows: [], lastRows: [], lastStay: -1, agentType: new Map(), agentAsked: new Map(), agentSpend: new Map(), briefRun: new Map(), wastedRuns: new Set(), paneOpened: false, pasted: false, coldTimer: undefined, minuteTick: undefined, awakeSince: 0, pinging: false, gapStart: 0, doneChecked: 0, awakeStop: '', ownPrompt: false, scopeAt: 0, scopeQueued: false, openTurn: '', seg: { ctx: 0, steps: 0 },
     session: 'session', label: '', lastLedgerTurn: '', pending: [], scheduled: false, warned: false, trimmed: false, totals: { proj: EMPTY_TALLY, since: undefined }, routeModels: true, chatMode: null, sure: false, switchTurn: false,
-    ask: undefined, stickyAsk: undefined, v: undefined, seenPrompt: false, samples: [], turnCount: 0, quietUntil: 0, declined: null, switching: false,
+    ask: undefined, stickyAsk: undefined, v: undefined, seenPrompt: false, samples: [], turnCount: 0, quietUntil: 0, declined: null, switching: false, compactions: 0,
     briefs: new Map(), queue: Promise.resolve(), savedAgents: NO_AGENTS, unhappy: 0,
   }
 
@@ -1395,6 +1394,7 @@ export const register: Register = on => {
   on('session.compact', async ($, e, next) => shield($, e, next, async go => {
     const r = await go(e)
     if (e.agentId || e.trigger === 'precompute' || ('skip' in r && r.skip)) return r
+    s.compactions++
     s.prev = NO_PREV // the cache starts over: the next steps say nothing about effort
     s.lastContext = 0 // the old size is gone; the next step tells the new one (and a moved step gets no warm-cache credit)
     s.seg = { ctx: 0, steps: 0 }

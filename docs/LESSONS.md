@@ -112,6 +112,11 @@ Newest at the bottom. Each entry: what we did, what happened, what we learned. N
     in 200 requests with no change at all. The one break was noise, and it cost the owner the effort control. Now the
     switch needs 2 of the last 3 changes to break, and the arrows stay either way. Lesson: before a guard acts on an
     event, count how often that event happens without the cause it blames.
+27. **A fake engine kinder than the real one.** Every compaction button passed its tests and did nothing in the desktop
+    app: the app refuses a plugin's direct compaction, the test engine allowed it, and two of the three callers
+    swallowed the refusal in silence. The owner pressed it many times before the one toast that gave the reason reached
+    us. Fixed in 0.9.40 by running `/compact`, after a probe in a live app-type session showed what works. Lesson: a
+    fake engine must refuse what the real one refuses, and an engine call that a feature stands on is tried live once.
 
 ## Right moves
 

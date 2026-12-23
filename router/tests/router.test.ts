@@ -305,6 +305,19 @@ async function end($: any) {
   await $.session.end({ reason: 'other', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
 }
 
+// Compaction as the desktop app runs it (checked live 2026-12-23): a plugin's direct call is refused, /compact goes through.
+function appCompact(on: any, $: any, compacted: (e: { instructions?: string }) => void) {
+  on('session.compact', (_: unknown, e: { trigger: string; instructions?: string }) => {
+    if (e.trigger === 'plugin') throw new Error('not available in a headless (-p / SDK) session yet')
+    compacted(e)
+    return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] }
+  })
+  on('command.run', { command: 'compact' }, async (_: unknown, e: { args: string }) => {
+    await $.session.compact({ trigger: 'manual', instructions: e.args, messages: [{ role: 'user', text: 'summary', toolUses: [] }] })
+    return {}
+  })
+}
+
 function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
@@ -2350,7 +2363,7 @@ test('keep awake: an unlikely-back stop with no nudge compacts as a handoff and 
   // people come back after about 20 hours: past the 12-hour window, so nudges cannot pay, but a warm handoff does
   const store = new Map<string, unknown>([['gaps', Array.from({ length: 25 }, (_, i) => ({ s: `old${i}`, start: i * 86_400_000, end: i * 86_400_000 + 20 * 3_600_000 }))]])
   wire(on, { sent: [], nudges, store, files: {}, read: 600_000, write: 0, ownClock: true })
-  on('session.compact', (_: unknown, e: unknown) => { compacted.push(e); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, e => compacted.push(e))
   const clock = mock.clock(on, { now: 40 * 86_400_000 })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   await step($, 'medium')
@@ -2515,7 +2528,7 @@ test('keep awake ends after the hours you set: the chat is compacted while warm 
   const nudges: Array<{ text: string }> = []
   wire(on, { sent: [], store, nudges, read: 200_000, write: 0, ownClock: true })
   const clock = mock.clock(on, { now: 1_000 })
-  on('session.compact', (_: unknown, e: { instructions?: string }) => { compacted.push(e); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, e => compacted.push(e))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
   await band.press({ key: 'router-settings' })
@@ -2542,7 +2555,7 @@ test('the away window counts from your last step, not a nudge; back within the h
   const compacted: Array<unknown> = []
   wire(on, { sent: [], batches, nudges, files: {}, read: 200_000, write: 0, ownClock: true })
   const clock = mock.clock(on, { now: 1_000 })
-  on('session.compact', (_: unknown, e: unknown) => { compacted.push(e); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, e => compacted.push(e))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
   await band.press({ key: 'router-settings' })
@@ -2619,7 +2632,7 @@ test('auto-compact: the chat compacts after the turn that passes its own point, 
   wire(on, opts)
   const clock = mock.clock(on, { now: 1_000 })
   on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
-  on('session.compact', (_: unknown, e: unknown) => { compacted.push(e); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, e => compacted.push(e))
   on('turn.complete', () => ({ text: '' }))
   const done = async (agentId?: string) => { await $.turn.complete({ turnId: 't', answer: '', durationMs: 1, isAborted: false, reason: 'answer', ...(agentId ? { agentId } : {}) }); await clock.advance(1_000) }
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
@@ -2756,7 +2769,8 @@ test('Compact at, pressed while Claude answers: the last press wins, a point pic
   wire(on, opts)
   const clock = mock.clock(on, { now: 1_000 })
   on('ui.toast', () => ({ value: undefined }))
-  on('command.run', async (_: unknown, e: { command: string; args: string }) => {
+  on('command.run', async (_: unknown, e: { command: string; args: string }, next: any) => {
+    if (e.command === 'compact') return next(e) // appCompact's
     ran.push(e.args)
     await new Promise<void>(r => waiting.push(r)) // queued until the turn ends
     Object.assign(opts, e.args === 'auto' ? { engineAt: 967_000, rawMax: 1_000_000, engineSource: 'model-default' } : { engineAt: Number(e.args) - 33_000, rawMax: Number(e.args), engineSource: 'settings' })
@@ -2908,7 +2922,7 @@ test('with keep-awake off, once the cache lapses the band offers to compact firs
   const nudges: Array<{ text: string }> = []
   wire(on, { sent: [], nudges, read: 200_000, write: 0, ownClock: true, store: new Map() }) // the switch is kept in the store every session reads
   const clock = mock.clock(on, { now: 1_000 })
-  on('session.compact', (_: unknown, e: unknown) => { compacted.push(e); return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, e => compacted.push(e))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
   await band.press({ key: 'router-settings' })
@@ -3404,7 +3418,7 @@ test('on a long chat (100K+ tokens, 5+ answered turns) the offer button compacts
   wire(on, { sent: [], models, haiku: 'fable 0.9 same', tokens: 40_000, write: 150_000, ownClock: true })
   const clock = mock.clock(on, { now: 1_000 })
   let compactions = 0
-  on('session.compact', () => { compactions++; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, () => { compactions++ })
   on('tool.call', () => ({ result: { content: 'ok' } }))
   // a resumed chat: its 5 answered turns count from the transcript
   on('session.messages', () => ({ value: ['set up the release pipeline for the app', 'add the staging job', 'add the deploy job', 'now the smoke tests', 'now write the changelog entries'].map(text => ({ role: 'user', text, toolUses: [] })) }))
@@ -3432,7 +3446,8 @@ function appModel(on: any, $: any, opts: { model?: string }, ran: Array<string>)
   on('classic.PostModelSwitch', () => ({}))
   on('turn.start', (_: unknown, e: { turnId: string }) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: '' }))
-  on('command.run', async (_: unknown, e: { command: string; args: string }) => {
+  on('command.run', async (_: unknown, e: { command: string; args: string }, next: any) => {
+    if (e.command === 'compact') return next(e) // appCompact's
     ran.push(`${e.command} ${e.args}`.trim())
     if (e.command === 'model') {
       const from = opts.model ?? 'claude-opus-5-5'
@@ -3460,7 +3475,7 @@ test('a short chat just swaps the model: no compaction, never a /clear, and the 
   appModel(on, $, opts, ran)
   const clock = mock.clock(on, { now: 1_000 })
   let compactions = 0
-  on('session.compact', () => { compactions++; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, () => { compactions++ })
   on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
@@ -3486,7 +3501,7 @@ test('a long chat compacts before the swap; after a /clear the count starts over
   appModel(on, $, opts, ran)
   const clock = mock.clock(on, { now: 1_000 })
   let compactions = 0
-  on('session.compact', () => { compactions++; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, () => { compactions++ })
   on('ui.toast', () => ({ value: undefined }))
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
@@ -3567,7 +3582,7 @@ test('Settings Move: one model step now or after a compaction, with its cost; au
   appModel(on, $, opts, ran)
   const clock = mock.clock(on, { now: 1_000 })
   let compactions = 0
-  on('session.compact', () => { compactions++; return { messages: [{ role: 'user', text: 'summary', toolUses: [] }] } })
+  appCompact(on, $, () => { compactions++ })
   on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
@@ -3672,14 +3687,14 @@ test('a switch the engine refuses with no turn running waits for the next turn e
   wire(on, opts)
   appModel(on, $, opts, ran)
   const clock = mock.clock(on, { now: 1_000 })
-  on('session.compact', () => { throw new Error('the summary request failed') })
+  on('command.run', { command: 'compact' }, () => ({ text: 'Error during compaction: the summary request failed' }))
   on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   const band = await mountBoth($, { ...BAND, surface: 'desktop' })
   for (let i = 0; i < 5; i++) await turnOn($, opts, clock)
   await $.prompt.submit({ text: 'Do a deep research of side jobs I could run online' })
   await band.press({ key: 'router-switch' })
-  expect(toasts.at(-1)).toMatch(/^Compact and switch to Fable is queued: it runs when Claude's next reply finishes \(now: .+\)$/)
+  expect(toasts.at(-1)).toMatch(/^Compact and switch to Fable is queued: it runs when Claude's next reply finishes \(now: Error during compaction: the summary request failed\)$/)
   await turnOn($, opts, clock)
   expect(toasts.at(-1)).toMatch(/^Compact and switch to Fable did not run: .+/)
   expect(ran).toEqual([]) // no model switch without its compaction
