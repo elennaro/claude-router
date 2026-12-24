@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
-  BUILTIN, CLASS_LABELS, adviseSwitch, effortRank, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, engineCompactAt, compactPoints, compactTone, compactsPer100,
+  BUILTIN, CLASS_LABELS, adviseSwitch, effortRank, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, engineCompactAt, windowIn, withWindow, compactPoints, compactTone, compactsPer100,
 } from '../hooks/policy'
 import { everywhereOf, resolveAwake } from '../hooks/chat-settings'
 import { decideEffort, decideModel, modeSwitches, type EffortIn } from '../hooks/decide'
@@ -2851,6 +2851,87 @@ test('Compact at > Auto hands the window back to Claude Code: a size saved befor
     expect(ran.length).toBe(1) // already auto: nothing to run
     await panel.unmount()
   }
+})
+
+test('Compact at > Auto wins over a window the project sets: it is saved in the project\'s settings.local.json, and Claude Code is asked again once it has read it (owner case 2026-12-24)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const LOCAL = '/proj/.claude/settings.local.json'
+  const project = { autoCompactWindow: 350_000 }
+  const files: Record<string, string> = { '/home/.claude/routing.json': ROUTING }
+  const opts = { sent: [] as Array<unknown>, tokens: 5_000, window: 1_000_000, ownClock: true, files, model: 'claude-opus-5-6' }
+  const engineSize = { engineAt: 317_000, rawMax: 350_000, engineSource: 'settings' }
+  wire(on, opts)
+  const clock = mock.clock(on, { now: 1_000 })
+  const toasts: Array<string> = []
+  let ran = 0
+  let reads = 0 // Claude Code sees a changed file only after a while
+  const seen = () => (reads > 4 && files[LOCAL] ? JSON.parse(files[LOCAL]!) : {})
+  on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+  on('settings.read', (_: unknown, e: { source?: string }) => { if (e.source === 'local') reads++; return { value: e.source === 'project' ? project : e.source === 'local' ? seen() : {} } })
+  on('command.run', () => { // as the live 2.1.355 does: only a per-model value in the local file beats the project's, and only on the command
+    ran++
+    const own = seen().modelSettings?.['claude-opus-5-6']?.autoCompactWindow
+    Object.assign(opts, own === 'auto' ? { engineAt: 967_000, rawMax: 1_000_000, engineSource: 'model-default' } : own ? { engineAt: own - 33_000, rawMax: own } : {})
+    return { text: 'set to auto in settings, but a higher-priority override is active (350k tokens)' }
+  })
+  Object.assign(opts, engineSize)
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const panel = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  await panel.press({ key: 'router-tab-settings' })
+  const press = async (key: string) => { ran = 0; reads = 0; toasts.length = 0; await panel.press({ key }); for (let i = 0; i < 30; i++) await clock.advance(500) }
+  const open = async () => { await panel.press({ key: 'router-tab-stats' }); await panel.press({ key: 'router-tab-settings' }) }
+  expect(await panel.find({ type: 'Text', text: 'Project default: 317K' })).toBeTruthy() // whose size it is, not "your settings.json"
+  expect(await panel.find({ type: 'Text', text: /Claude Code 317K \(this project's settings\)/ })).toBeTruthy()
+
+  // a file that is not JSON is left alone, and the toast says what Claude Code said
+  files[LOCAL] = '{ broken'
+  reads = -1000
+  await panel.press({ key: 'router-compact-dot-auto' })
+  for (let i = 0; i < 3; i++) await clock.advance(500)
+  expect(files[LOCAL]).toBe('{ broken')
+  expect(toasts.some(t => t.includes('did not take it') && t.includes('higher-priority override'))).toBe(true)
+
+  files[LOCAL] = JSON.stringify({ permissions: { allow: ['Read'] }, modelSettings: { 'claude-opus-5-6': { effortLevel: 'high' } } })
+  await open()
+  await press('router-compact-dot-auto')
+  expect(JSON.parse(files[LOCAL]!)).toEqual({ permissions: { allow: ['Read'] }, modelSettings: { 'claude-opus-5-6': { effortLevel: 'high', autoCompactWindow: 'auto' } } })
+  expect(ran).toBe(2)
+  expect(toasts.filter(t => t.startsWith('router: '))).toEqual(['router: this project sets its own window, so your pick is saved for you alone in its .claude/settings.local.json'])
+  await open()
+  expect(await panel.find({ type: 'Text', text: 'Auto: 367K' })).toBeTruthy()
+  expect((await panel.find({ key: 'router-compact-dot-auto' }))?.props.variant).toBe('primary')
+
+  // a size made the default there goes the same way
+  await panel.press({ key: 'router-compact-dot-500000' })
+  await press('router-compact-default-set')
+  expect(JSON.parse(files[LOCAL]!).modelSettings['claude-opus-5-6'].autoCompactWindow).toBe(533_000)
+  expect(opts).toMatchObject({ engineAt: 500_000 })
+
+  // another press while the router waits for the file: the last one wins, and the first says nothing
+  await open()
+  Object.assign(opts, engineSize)
+  await panel.press({ key: 'router-compact-dot-500000' })
+  reads = -1000
+  toasts.length = 0
+  await panel.press({ key: 'router-compact-dot-auto' })
+  for (let i = 0; i < 3; i++) await clock.advance(500)
+  await panel.press({ key: 'router-compact-dot-600000' })
+  await panel.press({ key: 'router-compact-default-set' })
+  for (let i = 0; i < 3; i++) await clock.advance(500)
+  reads = 5
+  for (let i = 0; i < 40; i++) await clock.advance(500)
+  expect(JSON.parse(files[LOCAL]!).modelSettings['claude-opus-5-6'].autoCompactWindow).toBe(633_000)
+  expect(opts).toMatchObject({ engineAt: 600_000 })
+  expect(toasts.filter(t => t.includes('did not take it'))).toEqual([])
+  await panel.unmount()
+})
+
+test('withWindow and windowIn: per model wins over the file\'s own window, a missing file starts empty', async () => {
+  expect(JSON.parse(withWindow(undefined, 'm', 'auto'))).toEqual({ modelSettings: { m: { autoCompactWindow: 'auto' } } })
+  expect(() => withWindow('{ broken', 'm', 'auto')).toThrow()
+  expect(windowIn({ autoCompactWindow: 350_000, modelSettings: { m: { autoCompactWindow: 'auto' } } }, 'm')).toBe('auto')
+  expect(windowIn({ autoCompactWindow: 350_000, modelSettings: { other: { autoCompactWindow: 'auto' } } }, 'm')).toBe(350_000)
+  expect(windowIn({}, 'm')).toBe(undefined)
 })
 
 test('the Compact at slider has a scale every 100K: every tick labelled when there is room, fewer when narrow, none cut or touching (owner ask 2026-11-26)', { timeoutMs: 20_000 }, async () => {

@@ -737,6 +737,15 @@ const AUTO_COMPACT_AT = 400_000 - ENGINE_RESERVE
 export const ENGINE_WINDOW_MIN = 100_000 // the smallest /autocompact takes
 // The window to ask Claude Code for, so that it compacts at `at`.
 export const engineWindowFor = (at: number, limit: number) => Math.min(at + ENGINE_RESERVE, limit)
+// The compaction window one settings file holds for a model: per model first, as Claude Code reads it.
+type WindowSettings = { autoCompactWindow?: unknown; modelSettings?: Record<string, { autoCompactWindow?: unknown } | undefined> }
+export const windowIn = (file: WindowSettings | undefined, model: string) => file?.modelSettings?.[model]?.autoCompactWindow ?? file?.autoCompactWindow
+// That file's text with the window set for one model, the rest kept. Throws on text that is not JSON.
+export function withWindow(text: string | undefined, model: string, to: number | 'auto'): string {
+  const file = JSON.parse(text?.trim() || '{}') as WindowSettings
+  file.modelSettings = { ...file.modelSettings, [model]: { ...file.modelSettings?.[model], autoCompactWindow: to } }
+  return `${JSON.stringify(file, null, 2)}\n`
+}
 export function engineCompactAt(reported: number | undefined, isSized: boolean, limit: number): number {
   const at = reported ?? limit
   return !isSized && limit >= 1_000_000 && at > limit * 0.9 ? AUTO_COMPACT_AT : at

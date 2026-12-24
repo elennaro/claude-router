@@ -17,7 +17,7 @@ import {
   classifyPlan, isCacheBreak, merge, settleAnswers, readLabel, prices, rank, setPrices, briefHash, isHarder, needsSecondSample, spawnPick, withoutRouter,
   type Mood, longRun, moodPrompt, moodSystem, parseMood, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
   AWAKE_HOURS, AWAKE_MIN, AWAKE_PING_MS, AWAKE_TEXT, AWAY_COMPACT, awakeNext, isNudgeReply, type Gap, GAPS_KEPT, returnCurve, nudgePays, backAtAll, writeOverRead, doneSystem, donePrompt, parseDone, COMPACT_KEEP, COMPACT_OUT, compactUsd, compactsFirst,
-  cheapestPoint, engineCompactAt, ENGINE_WINDOW_MIN, engineWindowFor, compactPoints, compactTone, compactStepUsd,
+  cheapestPoint, engineCompactAt, ENGINE_WINDOW_MIN, engineWindowFor, windowIn, withWindow, compactPoints, compactTone, compactStepUsd,
   SIZED, briefPaths, bucket, sizeOf, cacheSheet, PASTE_MIN, estTokens, keepsRaw, pasteModel, pasteSystem, pastePrompt, offloaded,
 } from './policy'
 import { type BandPart, type Cell, DESK_PAD, NAMES, TOOL_NAMES, about, addWhy, awayWords, bandFit, cacheClock, minutesLeft, coldWords, whyWords, barsSvg, boardHtml, cardLayout, hitPct, switchCost, svgSize, isExtra, modelColor, money, shade, net, netPct, netWords, planFmt, planRate, savedUsd, statsSvg, toneColor, withMode } from './view'
@@ -1035,17 +1035,52 @@ function askEngineWindow($: EngineInterface, s: State, to: number | 'auto', poin
   s.windowAsk = to
   $.clock.after(0, async () => {
     const now = async () => (await $.session.usage({ breakdown: 'summary' }).catch(() => undefined))?.context.breakdown
+    const ask = () => $.command.run({ command: 'autocompact', args: String(to) }).then(r => r.text ?? '', () => '')
+    const isTaken = async () => {
+      const bd = await now()
+      return !!bd && (to === 'auto' ? bd.autocompactSource !== 'settings' : bd.autocompactSource === 'settings' && bd.rawMaxTokens === to)
+    }
     const isEnv = (await now())?.autocompactSource === 'env'
-    const said = isEnv ? '' : await $.command.run({ command: 'autocompact', args: String(to) }).then(r => r.text ?? '', () => '')
+    let said = isEnv ? '' : await ask()
     if (s.windowAsk !== to) return // a later press took over
+    let isSet = !isEnv && await isTaken()
+    const isOverridden = !isEnv && !isSet && await projectWindow($) && await overrideProjectWindow($, s, to)
+    if (s.windowAsk !== to) return
+    if (isOverridden) {
+      said = await ask() // Claude Code works its window out again only on the command
+      isSet = await isTaken()
+      if (s.windowAsk !== to) return
+      if (isSet) $.ui.toast('router: this project sets its own window, so your pick is saved for you alone in its .claude/settings.local.json')
+    }
     s.windowAsk = undefined
-    const bd = await now()
-    const isSet = !!bd && !isEnv && (to === 'auto' ? bd.autocompactSource !== 'settings' : bd.autocompactSource === 'settings' && bd.rawMaxTokens === to)
     if (isEnv) $.ui.toast('router: CLAUDE_CODE_AUTO_COMPACT_WINDOW sets this window. Remove that variable to change it here')
     else if (!isSet) $.ui.toast(`router: Claude Code did not take it. ${said.slice(0, 100) || `Type /autocompact ${to}, or update Claude Code`}`)
     else if (point && await compactAtSetting($) === point) await setOwnCompactAt($, s.session, null)
     $.ui.invalidate('ui.render')
   })
+}
+
+// Whether the project's own settings files hold a window for this model. They win over the person's, where /autocompact
+// saves, so it alone changes nothing there (owner case 2026-12-24).
+async function projectWindow($: EngineInterface): Promise<boolean> {
+  const model = await $.session.model()
+  for (const source of ['local', 'project'] as const) if (windowIn(await $.settings.read({ source }).catch(() => undefined), model) !== undefined) return true
+  return false
+}
+
+// Saves the window where it wins over the project's: per model in settings.local.json, the person's own file there (a
+// top-level "auto" in it does not win). True once Claude Code has read it, about 3 s later (2.1.355).
+async function overrideProjectWindow($: EngineInterface, s: State, to: number | 'auto'): Promise<boolean> {
+  const path = `${s.root}/.claude/settings.local.json`
+  const model = await $.session.model()
+  try {
+    await $.fs.write(path, withWindow((await $.fs.exists(path)) ? String(await $.fs.read(path)) : undefined, model, to))
+  } catch { return false }
+  for (let i = 0; i < 20; i++) {
+    if (windowIn(await $.settings.read({ source: 'local' }).catch(() => undefined), model) === to) return true
+    await $.clock.sleep(500)
+  }
+  return false
 }
 
 // Training data (Settings > Training, off by default): one row per switch the router makes, or per main turn it kept as
@@ -2268,7 +2303,9 @@ export const register: Register = on => {
       if (v === 'auto' && (isSized || s.windowAsk)) askEngineWindow($, s, 'auto')
       $.ui.invalidate('ui.render')
     }
-    const wholes: Array<[string, string]> = [['auto', 'Auto'], ...(isSized ? [['mine', 'Your default'] as [string, string]] : [])]
+    const isProjects = bd?.autocompactSource === 'settings' && await projectWindow($)
+    const sizedName = isProjects ? 'Project default' : 'Your default'
+    const wholes: Array<[string, string]> = [['auto', 'Auto'], ...(isSized ? [['mine', sizedName] as [string, string]] : [])]
     const growth = chatGrowth(s) ?? s.keptGrowth
     const points = compactPoints(limit)
     const best = growth === undefined ? undefined : cheapestPoint(model, growth, limit)
@@ -2294,7 +2331,7 @@ export const register: Register = on => {
         : Select
           ? [<Select key="router-compact-select" label="Compact at" options={[...wholes.map(([value, label]) => ({ value, label })), ...points.map(p => ({ value: String(p), label: p === best ? `${kt(p)}, cheapest` : kt(p) }))]} value={compactPick} onSelect={pickCompact} />]
           : []
-    const src = bd?.autocompactSource === 'env' ? ' (CLAUDE_CODE_AUTO_COMPACT_WINDOW)' : bd?.autocompactSource === 'settings' ? ' (your settings.json)' : ''
+    const src = bd?.autocompactSource === 'env' ? ' (CLAUDE_CODE_AUTO_COMPACT_WINDOW)' : isProjects ? ' (this project\'s settings)' : bd?.autocompactSource === 'settings' ? ' (your settings.json)' : ''
     // one Text a mark, so a narrow panel wraps between marks, never inside one; no "now" mark before anything is cached
     const legend = [cached ? `▲ now ${kt(s.lastContext)}` : '', best ? `★ cheapest ${kt(best)}` : '', isEngineOff ? '' : `│ Claude Code ${kt(engineAt)}${src}`].filter(Boolean)
     const here = at ?? engineAt
@@ -2331,7 +2368,7 @@ export const register: Register = on => {
       field('router-chat-awake', 'Keep awake', [...choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on')), note('Wins over Everywhere.')]),
       field('router-compact', 'Compact at', (
         <Box key="router-compact-col" flexDirection="column" flexShrink={1} {...(e.surface === 'desktop' ? { gap: 1 } : {})}>
-          <Text key="router-compact-value" bold>{at ? kt(at) : isEngineOff ? 'Off in Claude Code' : `${isSized ? 'Your default' : 'Auto'}: ${kt(engineAt)}`}</Text>
+          <Text key="router-compact-value" bold>{at ? kt(at) : isEngineOff ? 'Off in Claude Code' : `${isSized ? sizedName : 'Auto'}: ${kt(engineAt)}`}</Text>
           {slider}
           <Box flexDirection="column">
             <Box key="router-compact-legend" flexDirection="row" flexWrap="wrap" columnGap={2}>{legend.map(t => <Text key={t} dimColor wrap="wrap">{t}</Text>)}</Box>

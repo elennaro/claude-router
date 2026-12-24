@@ -117,6 +117,11 @@ Newest at the bottom. Each entry: what we did, what happened, what we learned. N
     swallowed the refusal in silence. The owner pressed it many times before the one toast that gave the reason reached
     us. Fixed in 0.9.40 by running `/compact`, after a probe in a live app-type session showed what works. Lesson: a
     fake engine must refuse what the real one refuses, and an engine call that a feature stands on is tried live once.
+28. **"Your settings" was the project's.** *Compact at* > Auto saved `auto` in the person's settings, a project's own
+    350K beat it, and the panel went on showing the size as "your settings.json". The engine reports only that some
+    settings file set it, never which. Fixed in 0.9.41 by reading the project's files and saving the pick in the
+    personal file that beats them. Lesson: a setting with layers is tested with a higher layer set, and a label names
+    the layer that really won.
 
 ## Right moves
 
