@@ -7,6 +7,10 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { BOARD, SWEEP, bucketsOf, dayRow, paths, run, sessionRow, spawnRow, totalsOf, totalsQuery, usageRow, livesOf, livesQuery, spendOf, spendSinceQuery, effortRow, cleanupSteps, EFFORTS_DAYS, switchRow, labelRow, moodRow } from '../hooks/db.ts'
+import { VERSION } from '../hooks/version.ts'
+
+// the version Settings shows is the one released (a bump touches both)
+assert.equal(VERSION, JSON.parse(readFileSync(new URL('../.claude-plugin/plugin.json', import.meta.url), 'utf8')).version)
 
 const home = mkdtempSync(join(tmpdir(), 'router-db-'))
 const old = mkdtempSync(join(tmpdir(), 'router-db-0.4-'))

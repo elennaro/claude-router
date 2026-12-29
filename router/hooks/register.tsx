@@ -7,6 +7,7 @@ import { type ChatMode, awakeHoursSetting, awakeSetting, compactAtSetting, effor
 import { decideEffort, decideModel, modeSwitches } from './decide'
 import { shield } from './guard'
 import { type SliderProps, sliderSvg } from './slider'
+import { VERSION } from './version'
 import { claudeFamily } from './latest'
 import {
   type AgentName, type Call, type Env, type PriceCheck, type Tool, type Versions, ROLES, agyModels, checkPrices, checkVersions, codexModels,
@@ -1006,7 +1007,10 @@ async function rearmAwake($: EngineInterface, s: State) {
 // The band's buttons open the Router panel on a tab: a pane of its own, so nothing grows above the prompt.
 async function openPanel($: EngineInterface, tab: Tab) {
   await update($, panel, () => tab)
-  await $.ui.open({ id: PANEL, title: 'Router', focus: true, closeOnEscape: true, rows: 30, columns: 72 })
+  // a terminal needs `focus` for its keys. The desktop app scrolls a pane opened with it back to the button last pressed
+  // on every redraw (app 19.56994; owner case 2026-12-29)
+  const isTerminal = (await $.session.surfaces()).includes('terminal')
+  await $.ui.open({ id: PANEL, title: 'Router', ...(isTerminal ? { focus: true } : {}), closeOnEscape: true, rows: 30, columns: 72 })
 }
 
 // The widget is the pane in its small form: the person drags it into the session rail; no call can.
@@ -2429,6 +2433,7 @@ export const register: Register = on => {
         <Button key="router-widget" plain label={widgetOpen ? 'Hide widget' : 'Show widget'} onPress={() => showWidget($, !widgetOpen)} />
         <Button key="router-rules" plain label="Edit rules" onPress={() => editRules($, s).catch(() => $.ui.toast('Could not open routing.json'))} />
       </Box>,
+      field('router-version', 'Router', [<Text key="router-version-now">{VERSION}</Text>, note('running now')]),
     ])
   })
 

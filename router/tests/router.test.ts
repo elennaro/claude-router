@@ -9,6 +9,7 @@ import { addWhy, cacheClock, minutesLeft, whoWords, whyWords, boardHtml, cacheSt
 import { RUNNER, type Step, bucketsOf, labelOf, livesOf } from '../hooks/db'
 import { shield } from '../hooks/guard'
 import { type SliderProps, scale, sliderSvg } from '../hooks/slider'
+import { VERSION } from '../hooks/version'
 import { oneRowOverflow, walk } from './uikit'
 
 test("the router's own error never blocks the person's work: the event passes once, one warning", { timeoutMs: 20_000 }, async () => {
@@ -808,7 +809,21 @@ test('/route effort off stops the rewrite; /route off stops the classifier', { t
   expect(asked.n).toBe(0)
 })
 
-test('/route settings, stats and cache open the Router panel on that tab, as the band buttons do', { timeoutMs: 20_000 }, async (engine, on) => {
+test('the Router panel asks for the keyboard in a terminal only: in the desktop app that pulls the scroll back to the last button (owner case 2026-12-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const opened: Array<{ id?: string; focus?: true; closeOnEscape?: true }> = []
+  const surfaces = ['desktop']
+  wire(on, { sent: [], opened, surfaces })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await $.command.run({ command: 'route', args: 'settings' })
+  surfaces[0] = 'terminal'
+  await $.command.run({ command: 'route', args: 'settings' })
+  const panels = opened.filter(o => o.id === 'router-panel')
+  expect(panels.map(o => o.focus)).toEqual([undefined, true])
+  expect(panels.map(o => o.closeOnEscape)).toEqual([true, true])
+})
+
+test('/route settings, stats and cache open the Router panel on that tab, as the band buttons do',{ timeoutMs: 20_000 }, async (engine, on) => {
   const $ = engine as any
   const opened: Array<{ id?: string }> = []
   wire(on, { sent: [], opened })
@@ -4303,6 +4318,7 @@ test('panel buttons do what they say: Board writes and opens the page, the widge
   expect(store.get('widget')).toBe(true)
   expect(opened.some(o => o.placement === 'widget')).toBe(true)
   const before = argv.length
+  expect(await panel.find({ type: 'Text', text: VERSION })).toBeTruthy() // the end of Settings names the running version
   await panel.press({ key: 'router-recheck' })
   expect(argv.length).toBeGreaterThan(before)
   await panel.unmount()
