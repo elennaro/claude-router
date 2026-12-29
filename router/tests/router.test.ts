@@ -1,7 +1,7 @@
 import { expect, mock, test } from 'claude-code/testing'
 
 import {
-  BUILTIN, CLASS_LABELS, adviseSwitch, effortRank, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, engineCompactAt, windowIn, withWindow, compactPoints, compactTone, compactsPer100,
+  BUILTIN, CLASS_LABELS, adviseSwitch, EFFORT_RANGE, effortRangeOf, effortRank, inRange, moveRange, shiftEffort, rank, agentTier, autoModel, needsSecondSample, briefHash, briefTier, stepUp, classifyByRules, costUsd, firstModel, isCacheBreak, isContinuation, merge, parseJev, parseSessionCheck, parseMood, raiseEffort, moodPrompt, longRun, readLabel, spawnPick, turnEffort, withoutRouter, rebuildUsd, stepUsd, switchMath, remainingSteps, quickPays, type Life, sessionCheckSystem, briefPaths, sizeOf, bucket, estTokens, keepsRaw, pasteModel, pasteSystem, offloaded, cacheSheet, coldMath, awakeNext, AWAKE_TEXT, returnCurve, nudgePays, backAtAll, writeOverRead, parseDone, type Gap, isNudgeReply, compactStepUsd, cheapestPoint, engineCompactAt, windowIn, withWindow, compactPoints, compactTone, compactsPer100,
 } from '../hooks/policy'
 import { everywhereOf, resolveAwake } from '../hooks/chat-settings'
 import { decideEffort, decideModel, modeSwitches, type EffortIn } from '../hooks/decide'
@@ -318,7 +318,8 @@ function appCompact(on: any, $: any, compacted: (e: { instructions?: string }) =
   })
 }
 
-function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
+// Fable tips and every effort are on here, so the tests reach them; `shipped` starts from the plugin's own defaults.
+function wire(on: any, opts: { shipped?: boolean; batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -346,7 +347,11 @@ function wire(on: any, opts: { batches?: Array<Array<Step>>; runFails?: boolean;
     on('fs.exists', (_: unknown, e: { path: string }) => ({ value: e.path.replace(/\\/g, '/').endsWith('/home/.claude/routing.json') }))
     on('fs.read', () => ({ value: ROUTING }))
   }
-  on('store.get', (_: unknown, e: { key: string }) => ({ value: opts.store?.get(e.key) }))
+  const open: Record<string, object> = opts.shipped ? {} : { features: { fable: true }, efforts: { min: 'low', max: 'max' } }
+  on('store.get', (_: unknown, e: { key: string }) => {
+    const kept = opts.store?.get(e.key)
+    return { value: open[e.key] ? { ...open[e.key], ...(kept as object | undefined) } : kept }
+  })
   on('store.set', (_: unknown, e: { key: string; value: unknown }) => { opts.store?.set(e.key, e.value); return { value: undefined } })
   // router.db: each batch the runner would get; selects answer empty
   on('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
@@ -1876,7 +1881,7 @@ test('Settings switches the saving features off and on; the choice is kept for l
   expect((await $.prompt.submit({ text: big, origin: { kind: 'composer' }, wait: false })).text).toBe(big)
   await $.agent.spawn({ prompt: 'Find the timeouts in logs/a.log', subagentType: 'router:document-reader', parentModel: 'claude-opus-5-5' })
   expect(spawned).toEqual([undefined]) // the agent's own model, no sizing
-  expect(store.get('features')).toEqual({ autoSwitch: true, sizing: false, pastes: false, awake: true, labels: false })
+  expect(store.get('features')).toEqual({ autoSwitch: true, sizing: false, pastes: false, awake: true, labels: false, fable: true })
   await band.press({ key: 'router-f-pastes-on' })
   expect((await $.prompt.submit({ text: big, origin: { kind: 'composer' }, wait: false })).text).not.toBe(big)
   await band.unmount()
@@ -2595,7 +2600,7 @@ test('a nudge is dropped when the chat was just used, and a nudge that finds the
   opts.read = 0
   opts.write = 200_000 // the cache was gone: the nudge wrote the whole chat again (a 5-minute cache)
   await step($, 'medium')
-  expect(store.get('features')).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: false, labels: false })
+  expect(store.get('features')).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: false, labels: false, fable: true })
   expect(toasts.some(t => t.includes('Keep-awake found the cache already gone'))).toBe(true)
 })
 
@@ -3872,7 +3877,7 @@ test('the band effort arrows move this task one step at a time from the next req
   expect(sent).toEqual(['high', 'xhigh', 'low'])
   // at the end the arrow stays, grey, takes no press, and says why on hover: the row never shifts
   expect((await band.find({ key: 'router-arrow-down' }))?.type).toBe('Box')
-  expect(JSON.stringify(await band.find({ key: 'router-arrow-down-why' }))).toContain('Already the lowest effort')
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-down-why' }))).toContain('Already the lowest allowed effort')
   said = 'same 0.95 critique 0.95'
   await $.prompt.submit({ text: 'and check the error handling there too' }) // the same task: the arrows hold
   await step($, 'medium')
@@ -4383,6 +4388,7 @@ test("the step's model: a named model, then the chat's own, then a quick task's 
 test("the step's effort: subagent, probe or auto effort, then the chat's pick, a named effort, a nudge; each with its why", () => {
   const cfg = { ...BUILTIN, main: { ...BUILTIN.main, effort: 'medium' } }
   const auto = { on: true, mine: false, cls: null, model: 'opus', unhappy: 0, adjust: 0, cfg }
+  const range = EFFORT_RANGE
   const at = (i: Partial<EffortIn>, a: Partial<EffortIn['auto']> = {}) => decideEffort({ requested: 'high', isSubagent: false, aside: false, nudge: false, ...i, auto: { ...auto, ...a } })
   const rows: Array<[ReturnType<typeof at>, string | undefined, string, string?]> = [
     [at({ isSubagent: true, agentEffort: 'low' }), 'low', 'agent'],
@@ -4409,9 +4415,122 @@ test("the step's effort: subagent, probe or auto effort, then the chat's pick, a
     [at({ held: 'low' }, { on: false }), 'medium', 'held', ''], // never held below what the task needs (review 2026-12-11)
     [at({ held: 'low' }, { on: false, cls: 'security-review' }), turnEffort('security-review', cfg, 'opus'), 'held', ''], // a floor class
     [at({ held: 'max' }, { on: false, cls: 'security-review' }), 'max', 'held', ''], // above it: kept, no rewrite
+    // the allowed efforts (owner, 2026-12-29) bind the router and subagents ...
+    [at({ range }, { cls: 'rare-hard' }), 'high', 'class', 'high'],
+    [at({ range }, { cls: 'rare-hard', unhappy: 4 }), 'high', 'unhappy', 'high'],
+    [at({ range }, { cls: 'rare-hard', adjust: 1 }), 'high', 'adjust', 'high'],
+    [at({ range, held: 'max' }, { on: false }), 'high', 'held', ''],
+    [at({ range, isSubagent: true, agentEffort: 'max' }), 'high', 'agent'],
+    [at({ range, isSubagent: true, requested: 'xhigh' }), 'high', 'agent'], // inherited from the app's picker
+    [at({ range, isSubagent: true, requested: '32000' }), '32000', 'as-is'], // a thinking budget
+    [at({ range: { min: 'medium', max: 'high' }, isSubagent: true, agentEffort: 'low' }), 'medium', 'agent'],
+    // ... never what you set yourself
+    [at({ range, pick: 'max' }), 'max', 'pick', ''],
+    [at({ range, asked: 'xhigh' }), 'xhigh', 'asked', 'medium'],
+    [at({ range, requested: 'xhigh' }, { mine: true }), 'xhigh', 'as-is', ''],
   ]
   for (const [d, effort, why, target] of rows) expect([d.effort, d.why, d.autoTarget]).toEqual([effort, why, target])
 })
+
+test('the effort range: low to high unless a sound one is stored, one end pulls the other along, arrows stop at its ends', () => {
+  expect(EFFORT_RANGE).toEqual({ min: 'low', max: 'high' })
+  for (const bad of [undefined, null, {}, { min: 'low' }, { min: 'max', max: 'low' }, { min: 'x', max: 'high' }]) expect(effortRangeOf(bad)).toEqual(EFFORT_RANGE)
+  expect(effortRangeOf({ min: 'medium', max: 'max' })).toEqual({ min: 'medium', max: 'max' })
+  expect(moveRange(EFFORT_RANGE, 'max', 'max')).toEqual({ min: 'low', max: 'max' })
+  expect(moveRange({ min: 'high', max: 'max' }, 'max', 'medium')).toEqual({ min: 'medium', max: 'medium' })
+  expect(moveRange({ min: 'low', max: 'medium' }, 'min', 'high')).toEqual({ min: 'high', max: 'high' })
+  expect([inRange('xhigh', EFFORT_RANGE), inRange('medium', EFFORT_RANGE), inRange('max')]).toEqual(['high', 'medium', 'max'])
+  // from your own pick above the range: up stays put, down comes back inside
+  expect([shiftEffort('max', 1, EFFORT_RANGE), shiftEffort('max', -1, EFFORT_RANGE), shiftEffort('high', 1, EFFORT_RANGE), shiftEffort('high', -1, EFFORT_RANGE)]).toEqual(['max', 'high', 'high', 'medium'])
+})
+
+const DEEP = 'Do a deep research of side jobs I could run online' // rare-hard: Opus xhigh, with a Fable tip
+
+test('Settings > Efforts: out of the box nothing the router picks runs above high; Extra high allowed, it does, in later sessions too (owner, 2026-12-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  const store = new Map<string, unknown>()
+  wire(on, { shipped: true, sent, store, tokens: 5_000 })
+  on('ui.toast', () => ({ value: undefined }))
+  on('agent.spawn', (_: unknown, e: { model?: string }) => ({ model: e.model ?? 'inherit', agentId: 'sub1' }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  await $.prompt.submit({ text: DEEP })
+  await step($, 'medium')
+  await $.agent.spawn({ prompt: 'look around', subagentType: 'general-purpose', parentModel: 'claude-opus-5-5' })
+  await step($, 'max', 'sub1') // a subagent on the app's own max
+  expect(sent).toEqual(['high', 'high'])
+  expect(JSON.stringify(await band.find({ key: 'router-arrow-up-why' }))).toContain('Already the highest allowed effort')
+  await band.press({ key: 'router-settings' })
+  expect((await band.find({ key: 'router-range-min-low' }))?.props.variant).toBe('primary')
+  expect((await band.find({ key: 'router-range-max-high' }))?.props.variant).toBe('primary')
+  expect(await band.find({ key: 'router-effort-xhigh' })).toBeFalsy() // this chat's row offers only the allowed ones
+  await band.press({ key: 'router-range-max-xhigh' })
+  expect(store.get('efforts')).toEqual({ min: 'low', max: 'xhigh' })
+  expect(await band.find({ key: 'router-effort-xhigh' })).toBeTruthy()
+  await step($, 'medium')
+  expect(sent.at(-1)).toBe('xhigh')
+  await band.unmount()
+})
+
+test("ultrathink's subagents and a stored range: yours run as set, and the range is read back at the start", { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const sent: Array<unknown> = []
+  wire(on, { shipped: true, sent, tokens: 5_000, store: new Map<string, unknown>([['efforts', { min: 'low', max: 'medium' }]]) })
+  on('agent.spawn', (_: unknown, e: { model?: string }) => ({ model: e.model ?? 'inherit', agentId: 'sub1' }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: DEEP })
+  await step($, 'medium')
+  await $.prompt.submit({ text: 'ultrathink about the billing design' })
+  await $.agent.spawn({ prompt: 'look around', subagentType: 'general-purpose', parentModel: 'claude-opus-5-5' })
+  await step($, 'max', 'sub1')
+  expect(sent).toEqual(['medium', 'max'])
+})
+
+test('Settings > Fable tips: off out of the box, a Fable task offers Opus at most; on, it offers Fable; off again, the tip goes (owner, 2026-12-29)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const store = new Map<string, unknown>()
+  const opts = { shipped: true, sent: [] as Array<unknown>, store, model: 'claude-sonnet-5-5', files: { '/home/.claude/routing.json': FABLE_TIP } }
+  wire(on, opts)
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+  const tip = (model: string) => band.find({ type: 'Text', text: new RegExp(`${model} fits this task better`) })
+  await $.prompt.submit({ text: DEEP })
+  expect(await tip('Opus')).toBeTruthy() // from Sonnet the step up is still offered
+  expect(await tip('Fable')).toBeFalsy()
+  opts.model = 'claude-opus-5-5'
+  await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
+  await $.prompt.submit({ text: DEEP })
+  expect(await tip('')).toBeFalsy() // on Opus: nothing to offer
+  await band.press({ key: 'router-settings' })
+  expect((await band.find({ key: 'router-f-fable-off' }))?.props.variant).toBe('primary')
+  await band.press({ key: 'router-f-fable-on' })
+  expect((store.get('features') as { fable: boolean }).fable).toBe(true)
+  await $.session.end({ reason: 'clear', sessionId: 'sess-1', resume: { sessionId: 'sess-1' } })
+  await $.prompt.submit({ text: DEEP })
+  expect(await tip('Fable')).toBeTruthy()
+  await band.press({ key: 'router-f-fable-off' })
+  expect(await tip('Fable')).toBeFalsy()
+  await band.unmount()
+})
+
+for (const [fable, model, offered] of [[false, 'opus', 'nothing'], [true, 'opus', 'Fable'], [false, 'sonnet', 'Opus']] as const) {
+  test(`the session check that finds Fable work: Fable tips ${fable ? 'on' : 'off'}, a ${model} chat is offered ${offered}`, { timeoutMs: 20_000 }, async (engine, on) => {
+    const $ = engine as any
+    wire(on, { shipped: true, sent: [], model: `claude-${model}-5-5`, haiku: 'fable 0.9 same', tokens: 40_000, write: 40_000, ownClock: true, store: new Map<string, unknown>([['features', { fable }]]) })
+    const clock = mock.clock(on, { now: 1_000 })
+    on('tool.call', () => ({ result: { content: 'ok' } }))
+    on('session.messages', () => ({ value: ['set up the release pipeline for the app', 'add the staging job', 'add the deploy job'].map(text => ({ role: 'user', text, toolUses: [] })) }))
+    await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+    const band = await mountBoth($, { ...BAND, surface: 'desktop' })
+    await step($, 'medium')
+    await $.tool.call({ tool: 'ExitPlanMode', plan: 'ship it' })
+    await clock.advance(600)
+    expect(Boolean(await band.find({ type: 'Text', text: new RegExp(`${offered} fits it better`) }))).toBe(offered !== 'nothing')
+    expect(Boolean(await band.find({ key: 'router-switch' }))).toBe(offered !== 'nothing')
+    await band.unmount()
+  })
+}
 
 test("a chat's routing mode switches the router, auto effort and model routing", () => {
   expect((['off', 'effort', 'models', 'both'] as const).map(modeSwitches)).toEqual([
@@ -4422,10 +4541,10 @@ test("a chat's routing mode switches the router, auto effort and model routing",
   ])
 })
 
-test("keep awake resolves this chat's pick over Everywhere; Everywhere's missing switches are on, training off", () => {
+test("keep awake resolves this chat's pick over Everywhere; Everywhere's missing switches are on, training and Fable tips off", () => {
   expect([resolveAwake(null, true), resolveAwake(null, false), resolveAwake(true, false), resolveAwake(false, true)]).toEqual([true, false, true, false])
-  expect(everywhereOf({})).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: true, labels: false })
-  expect(everywhereOf({ awake: false, labels: true, idle: true } as any)).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: false, labels: true }) // an old key is dropped
+  expect(everywhereOf({})).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: true, labels: false, fable: false })
+  expect(everywhereOf({ awake: false, labels: true, idle: true } as any)).toEqual({ autoSwitch: true, sizing: true, pastes: true, awake: false, labels: true, fable: false }) // an old key is dropped
 })
 
 test("a resumed chat gets its own compact point back, and /clear starts the new chat on Claude Code's", { timeoutMs: 20_000 }, async (engine, on) => {

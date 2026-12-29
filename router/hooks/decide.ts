@@ -3,7 +3,7 @@
 import type { ChatModel } from '../types'
 import type { ChatMode } from './chat-settings'
 import type { EffortWhy } from './db'
-import { type Ask, type Config, effortRank, family, raiseEffort, raiseSteps, shiftEffort, turnEffort } from './policy'
+import { type Ask, type Config, type EffortRange, effortRank, family, inRange, raiseEffort, raiseSteps, shiftEffort, turnEffort } from './policy'
 
 // What a chat's routing mode switches: the router itself, auto effort and model routing.
 export const modeSwitches = (mode: ChatMode) => ({ isOn: mode !== 'off', autoEffort: mode !== 'models', routeModels: mode !== 'effort' })
@@ -41,6 +41,7 @@ export type EffortIn = {
   // app's default), the class, the model the step runs on, unhappy replies, the arrows' shift
   auto: { on: boolean; mine: boolean; cls: string | null; model: string; unhappy: number; adjust: number; cfg: Config }
   aside: boolean
+  range?: EffortRange // the allowed efforts: they bind the router and subagents, never the person's own pick
   pick?: string | null // the chat's own effort pick
   asked?: string // an effort named in the prompt
   nudge: boolean // the router's keep-awake nudge, where the effort can change per message
@@ -53,17 +54,18 @@ export function decideEffort(i: EffortIn): { effort?: string; why: EffortWhy; au
   let autoTarget: string | undefined
   if (i.requested === undefined) return { effort, why }
   if (i.isSubagent) {
-    if (i.agentEffort !== undefined) { effort = i.agentEffort; why = 'agent' }
+    effort = inRange(i.agentEffort ?? i.requested, i.range)
+    if (i.agentEffort !== undefined || effort !== i.requested) why = 'agent'
   } else if (i.probe) { effort = i.probe; why = 'probe' }
   else {
     const a = i.auto
     // every second unhappy reply in this task raises it a step (effort keeps the prompt cache; a model switch would not)
-    const target = raiseEffort(turnEffort(a.cls, a.cfg, a.model) ?? a.cfg.main.effort, raiseSteps(a.unhappy))
+    const target = inRange(raiseEffort(turnEffort(a.cls, a.cfg, a.model) ?? a.cfg.main.effort, raiseSteps(a.unhappy)), i.range)
     const routes = a.on && !a.mine && !i.aside && !!target && !i.pick
     autoTarget = routes ? target : ''
-    if (routes) { effort = shiftEffort(target, a.adjust); why = a.adjust ? 'adjust' : raiseSteps(a.unhappy) > 0 ? 'unhappy' : 'class' }
+    if (routes) { effort = shiftEffort(target, a.adjust, i.range); why = a.adjust ? 'adjust' : raiseSteps(a.unhappy) > 0 ? 'unhappy' : 'class' }
     // held, but never below what the task needs: a floor beats the cache (review 2026-12-11)
-    else if (i.held && !a.mine && !i.aside && !i.pick) { effort = target && effortRank(target) > effortRank(i.held) ? target : i.held; why = 'held' }
+    else if (i.held && !a.mine && !i.aside && !i.pick) { effort = inRange(target && effortRank(target) > effortRank(i.held) ? target : i.held, i.range); why = 'held' }
   }
   if (i.pick && !i.aside) { effort = i.pick; why = 'pick' }
   if (i.asked) { effort = i.asked; why = 'asked' }

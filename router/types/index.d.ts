@@ -82,7 +82,8 @@ export type Versions = { at: number; tools: Record<Tool, ToolState> }
 // autoSwitch: move the chat down by itself when the cache rebuild pays; sizing: size the reader and researcher;
 // pastes: read big pastes first; awake: keep an idle chat's cache warm for some hours, then compact it.
 // labels: log the router's switches for 👍/👎 training labels (off by default).
-export type Features = { autoSwitch: boolean; sizing: boolean; pastes: boolean; awake: boolean; labels: boolean }
+// fable: tips and offers may name Fable (off by default: Opus is the top they name).
+export type Features = { autoSwitch: boolean; sizing: boolean; pastes: boolean; awake: boolean; labels: boolean; fable: boolean }
 
 // One switch the router made (training data, Settings > Training): no prompt text, only what moved and why.
 // kind: pick (the chat's model), quick (one turn on another model), effort (the main chat's effort), agent (a subagent spawn).
@@ -121,6 +122,7 @@ declare module 'claude-code' {
       cold: Cold | null // the compact-first offer after the cache lapsed, until a prompt or a press
       away: Away | null // keep-awake's report while you are away, until your next message
       awakeHours: number // how long keep-awake keeps an idle chat warm before compacting it (Settings, kept across sessions)
+      efforts: { min: string; max: string } // the efforts the router and subagents may run at (Settings, kept across sessions)
       compactAt: number | null // this chat's own auto-compact point in tokens (Settings), null: Claude Code's own window
       plan: Plan | null // the plan's usage windows as Claude Code reports them, and the dollars per weekly point learned here
       units: 'usd' | 'plan' // how savings and costs read (Settings, kept across sessions)

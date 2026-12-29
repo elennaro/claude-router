@@ -24,7 +24,7 @@ function wire(on: any, files: Record<string, string>, ctx = { read: USAGE.cache_
   on('fs.read', (_: unknown, e: { path: string }) => ({ value: files[norm(e.path)] }))
   on('fs.write', (_: unknown, e: { path: string; text: string }) => { files[norm(e.path)] = e.text; return { value: undefined } })
   on('fs.list', () => ({ value: [] }))
-  on('store.get', () => ({ value: undefined }))
+  on('store.get', (_: unknown, e: { key: string }) => ({ value: e.key === 'features' ? { fable: true } : undefined })) // Fable tips on: the tip row is drawn
   on('store.set', () => ({ value: undefined }))
   on('session.end', (_: unknown, e: { sessionId: string }) => ({ sessionId: e.sessionId }))
   on('ui.toast', () => ({ value: undefined }))

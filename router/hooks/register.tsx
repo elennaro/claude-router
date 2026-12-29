@@ -3,7 +3,7 @@ import type { EngineInterface, Register, SessionMessage } from 'claude-code'
 
 import type { Advice, Away, Cache, ChatModel, Cold, Features, Hint, Mix, Plan, Switch, Tally, RouterView, TurnLog, Why } from '../types'
 import { BOARD, SWEEP, cleanupSteps, effortRow, type EffortOf, livesQuery, livesOf, type Step, type Totals, addCache, bucketsOf, dayRow, labelOf, run, sessionRow, spawnRow, spendOf, spendSinceQuery, totalsOf, totalsQuery, usageRow, switchRow, labelRow, moodRow, adjustRow, adjustModelRow } from './db'
-import { type ChatMode, awakeHoursSetting, awakeSetting, compactAtSetting, everywhere, followEverywhere, forgetPrefs, keepPrefs, mayNudge, restorePrefs, savedPrefs, setAwakeHours, setEverywhere, setOwnAwake, setOwnCompactAt, setUnits, unitsSetting } from './chat-settings'
+import { type ChatMode, awakeHoursSetting, awakeSetting, compactAtSetting, effortRange, everywhere, followEverywhere, forgetPrefs, keepPrefs, mayNudge, restorePrefs, savedPrefs, setAwakeHours, setEffortRange, setEverywhere, setOwnAwake, setOwnCompactAt, setUnits, unitsSetting } from './chat-settings'
 import { decideEffort, decideModel, modeSwitches } from './decide'
 import { shield } from './guard'
 import { type SliderProps, sliderSvg } from './slider'
@@ -15,7 +15,7 @@ import {
 import {
   type Ask, AUTO, BUILTIN, DELEGATE_ID, delegateSection, wantsDelegate, CLASS_LABELS, type Config, type Usage, type SessionWindow, adviseSwitch, agentTier, autoModel, classifierPrompt, firstModel, parseSessionCheck, sessionCheckPrompt, sessionCheckSystem, classifierSystem, classifyByRules, costUsd, explicitAsk, namesModel, family,
   classifyPlan, isCacheBreak, merge, settleAnswers, readLabel, prices, rank, setPrices, briefHash, isHarder, needsSecondSample, spawnPick, withoutRouter,
-  type Mood, longRun, moodPrompt, moodSystem, parseMood, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
+  type Mood, longRun, moodPrompt, moodSystem, parseMood, inRange, moveRange, shiftEffort, stepUp, rebuildUsd, stepUsd, switchMath, FAMILIES, coldMath,
   AWAKE_HOURS, AWAKE_MIN, AWAKE_PING_MS, AWAKE_TEXT, AWAY_COMPACT, awakeNext, isNudgeReply, type Gap, GAPS_KEPT, returnCurve, nudgePays, backAtAll, writeOverRead, doneSystem, donePrompt, parseDone, COMPACT_KEEP, COMPACT_OUT, compactUsd, compactsFirst,
   cheapestPoint, engineCompactAt, ENGINE_WINDOW_MIN, engineWindowFor, windowIn, withWindow, compactPoints, compactTone, compactStepUsd,
   SIZED, briefPaths, bucket, sizeOf, cacheSheet, PASTE_MIN, estTokens, keepsRaw, pasteModel, pasteSystem, pastePrompt, offloaded,
@@ -577,7 +577,8 @@ async function sessionCheck($: EngineInterface, s: State, trigger: string) {
   const ask = () => $.model.complete({ model: s.cfg.classifier.model, effort: 'low', maxTokens: 40, timeoutMs: 8000, system: sessionCheckSystem, prompt: sessionCheckPrompt(w) }).catch(() => undefined)
   const runs = await Promise.all([ask(), ask(), ask()])
   for (const r of runs) if (r?.isAnswered && r.usage) await record($, s, s.cfg.classifier.model, r.usage, 'router', 0)
-  const a = adviseSwitch(runs.map(r => (r?.isAnswered ? parseSessionCheck(r.text) : undefined)), w.model, trigger, s.cfg, s.lastClass)
+  const advised = adviseSwitch(runs.map(r => (r?.isAnswered ? parseSessionCheck(r.text) : undefined)), w.model, trigger, s.cfg, s.lastClass)
+  const a = advised && { ...advised, model: offerable(advised.model, await everywhere($)) }
   if (!a || family(a.model) === family(w.model) || s.unavailable.has(family(a.model))) return
   s.quietUntil = s.turnCount + 10
   if (a.action === 'down' && a.kind === 'compact' && (await everywhere($)).autoSwitch) {
@@ -823,10 +824,11 @@ async function adjustEffort($: EngineInterface, s: State, dir: 1 | -1) {
   if (effortLock(s, '_', await chatModel($))) return // the band draws the arrows off with the reason; a press can't change it now
   const pick = s.autoTarget
   if (!pick) return pinEffort($, s, dir)
-  const now = shiftEffort(pick, s.adjust ?? 0)
-  if (shiftEffort(pick, (s.adjust ?? 0) + dir) === now) return void $.ui.toast(`Effort is already ${now}`)
+  const range = await effortRange($)
+  const now = shiftEffort(pick, s.adjust ?? 0, range)
+  if (shiftEffort(pick, (s.adjust ?? 0) + dir, range) === now) return void $.ui.toast(`Effort is already ${now}`)
   s.adjust = (s.adjust ?? 0) + dir
-  const to = shiftEffort(pick, s.adjust)
+  const to = shiftEffort(pick, s.adjust, range)
   $.ui.toast(`Effort ${to} for this task`)
   $.ui.invalidate('ui.render')
   if (s.headless || !(await everywhere($)).labels) return
@@ -846,7 +848,7 @@ const ownEffort = (s: State, c: ChatModel) => c.effort ?? s.askedEffort ?? ''
 async function pinEffort($: EngineInterface, s: State, dir: 1 | -1) {
   const now = ownEffort(s, await read($, chat))
   if (!now) return
-  const to = shiftEffort(now, dir)
+  const to = shiftEffort(now, dir, await effortRange($))
   if (to === now) return void $.ui.toast(`Effort is already ${now}`)
   await setChatEffort($, s, to)
   $.ui.toast(`Effort ${to} for this chat`)
@@ -887,7 +889,7 @@ async function moveModel($: EngineInterface, s: State, to: string, compact: bool
   if (!s.headless && (await everywhere($)).labels) {
     const at = await stamp($, s)
     if (s.modelRow?.turn !== s.turnCount) {
-      const effort = s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : ''
+      const effort = s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0, await effortRange($)) : ''
       s.modelRow = { id: `${s.session}:${at.now}:move`, turn: s.turnCount, from: cur }
       later($, s, [switchRow(at.day, s.session, { id: s.modelRow.id, at: at.now, who: 'main', kind: 'adjust', fromModel: cur, fromEffort: effort, toModel: to, toEffort: effort, cls: s.lastClass ?? 'default', why: 'model', undoUsd: 0, label: null }, s.promptText || null)])
     }
@@ -902,22 +904,27 @@ async function decline($: EngineInterface, s: State) {
   await update($, advice, () => null)
 }
 
+// The model a tip or offer names: with Fable tips off (Settings), Opus is the top.
+const offerable = (model: string, feats: Features) => (family(model) === 'fable' && !feats.fable ? 'opus' : model)
+
 async function suggest($: EngineInterface, s: State, cls: string) {
   const isFirst = !s.hadClass
   s.hadClass = true
-  const prevRank = s.lastClass ? rank(s.cfg.classes[s.lastClass]?.model ?? s.cfg.main.model) : null
+  const feats = await everywhere($)
+  const prevRank = s.lastClass ? rank(offerable(s.cfg.classes[s.lastClass]?.model ?? s.cfg.main.model, feats)) : null
   s.lastClass = cls
   const tier = s.cfg.classes[cls]
   if (!tier) return
+  const best = offerable(tier.model, feats)
   if (AUTO.includes(cls) && s.sure) { await update($, hint, () => null); return } // the turn itself moves to that model: no tip
   const current = (await read($, chat)).model ?? (await $.session.model()) // the chat's own pick, when it has one
-  const isShift = prevRank !== null && prevRank !== rank(tier.model)
-  if (family(tier.model) === family(current) || s.unavailable.has(family(tier.model))) {
+  const isShift = prevRank !== null && prevRank !== rank(best)
+  if (family(best) === family(current) || s.unavailable.has(family(best))) {
     await update($, hint, () => null)
-  } else if ((isFirst || isShift) && rank(tier.model) > rank(current) && s.lastHintModel !== tier.model) {
+  } else if ((isFirst || isShift) && rank(best) > rank(current) && s.lastHintModel !== best) {
     // upgrades only: one prompt's class can't judge a whole session, so it never proposes a cheaper model for the chat (owner, 2026-11-18)
-    s.lastHintModel = tier.model
-    const h: Hint = { cls, model: tier.model, why: tier.why ?? '', current: family(current), usd: rebuildUsd(tier.model, s.lastContext) }
+    s.lastHintModel = best
+    const h: Hint = { cls, model: best, why: tier.why ?? '', current: family(current), usd: rebuildUsd(best, s.lastContext) }
     await update($, hint, () => h)
     await update($, isHidden, () => false)
   }
@@ -1203,13 +1210,14 @@ async function facts($: EngineInterface, s: State) {
   const hit = all?.read ? hitPct(all) : undefined
   const sheet = cacheSheet(main?.model ?? s.cfg.main.model, s.lastContext)
   const feats = await everywhere($)
+  const range = await effortRange($)
   const hours = await awakeHoursSetting($)
   const awake = await awakeSetting($)
   const at = await $.clock.now()
   const fmt = await fmtOf($)
   const planNow = await read($, plan)
   const unitsNow = await unitsSetting($)
-  return { v, turns, chat, proj, m, main, where, now, since, chatMode, cost, spend, hit, sheet, feats, chatAwake: awake.isOn, chatOwn: awake.own, hours, at, fmt, plan: planNow, units: unitsNow }
+  return { v, turns, chat, proj, m, main, where, now, since, chatMode, cost, spend, hit, sheet, feats, range, chatAwake: awake.isOn, chatOwn: awake.own, hours, at, fmt, plan: planNow, units: unitsNow }
 }
 
 function cells(s: State, f: Awaited<ReturnType<typeof facts>>): Array<Cell> {
@@ -1708,7 +1716,7 @@ export const register: Register = on => {
     const started = await named(moved ? { ...e, model } : e, moved, Boolean(before)) // effort-only, or the parent's model: as asked
     if (started.deny) return started
     if (hash) s.briefs.set(hash, model)
-    const routedEffort = tier?.effort && !def.effort && !said?.effort ? tier.effort : ''
+    const routedEffort = tier?.effort && !def.effort && !said?.effort ? inRange(tier.effort, await effortRange($)) : ''
     if (started.agentId && routedEffort) s.agentEffort.set(started.agentId, routedEffort)
     // with no router a nested agent's parent would itself be on its own no-router model (audit 2026-11-19)
     const parentNoRouter = (e.parentAgentId && s.agentAsked.get(e.parentAgentId)) || family(e.parentModel)
@@ -1746,11 +1754,13 @@ export const register: Register = on => {
     }
     const requested = e.effort === undefined ? undefined : String(e.effort) // a number is a thinking budget, passed on as is
     const nudge = isMain && s.pinging // the router's own keep-awake nudge
+    // the router off, a script's chat, and turns or agents you run as set (ultrathink, a workflow): no limits
+    const isFree = s.cfg.mode === 'off' || s.headless || s.aside || Boolean(e.agentId && s.asideAgents.has(e.agentId))
     // why: why the step runs at its effort, for the ledger (efforts table); decideEffort reads the raw s.aside, as before
     const { effort: picks, why, autoTarget } = decideEffort({
       requested, probe, isSubagent: !isMainLoop, agentEffort: e.agentId ? s.agentEffort.get(e.agentId) : undefined,
       auto: { on: s.cfg.mode !== 'off' && !s.headless && s.cfg.autoEffort && !isEffortPaused(s), mine: !!s.effortMine, cls: s.lastClass, model: model ?? e.model, unhappy: s.unhappy, adjust: s.adjust ?? 0, cfg: s.cfg },
-      aside: s.aside, pick: picked?.effort, asked: ask?.effort, nudge, held: isMain ? heldEffort(s, model ?? e.model) : undefined,
+      aside: s.aside, range: isFree ? undefined : await effortRange($), pick: picked?.effort, asked: ask?.effort, nudge, held: isMain ? heldEffort(s, model ?? e.model) : undefined,
     })
     if (autoTarget !== undefined) s.autoTarget = autoTarget
     const effort = picks === requested ? e.effort : picks as typeof e.effort
@@ -1893,7 +1903,8 @@ export const register: Register = on => {
     const stack = (mine: NonNullable<typeof below>) => (below ? <Box flexDirection="column">{mine}{below}</Box> : mine)
     const f = await facts($, s)
     const tip = await read($, hint)
-    const isHint = tip !== null && !(await read($, isHidden)) && f.v.isOn
+    // Fable tips switched off while one shows: it goes at once
+    const isHint = tip !== null && offerable(tip.model, f.feats) === tip.model && !(await read($, isHidden)) && f.v.isOn
     const open = (tab: Tab) => () => openPanel($, tab)
     const board = () => openBoard($, s).catch(() => $.ui.toast('Could not open the board'))
     const picked = await read($, chat)
@@ -1921,7 +1932,7 @@ export const register: Register = on => {
     // during an effort pause the effort that last ran is held (decideEffort), so that is what shows
     const chatM = family(picked.model ?? (await $.session.model()))
     const held = heldEffort(s, chatM)
-    const shownEffort = !f.v.isOn ? '' : s.ask?.effort ?? (s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0) : picked.effort ?? held ?? ownEffort(s, picked))
+    const shownEffort = !f.v.isOn ? '' : s.ask?.effort ?? (s.autoTarget ? shiftEffort(s.autoTarget, s.adjust ?? 0, f.range) : picked.effort ?? (held && inRange(held, f.range)) ?? ownEffort(s, picked))
     // both arrow pairs always show while the router is on, off and grey where they can't act (owner ask 2026-12-10)
     // what gives way on a short band: the saving (it is in Stats too) before a running Stop nudges, both before the
     // arrows; only a band too narrow for the arrows alone (under ~50 cells) folds the model's away
@@ -1939,8 +1950,8 @@ export const register: Register = on => {
     const whyOff: Record<string, string> = {
       'router-aim-down': detour || (nextFamily(aimFrom, -1) ? '' : 'Already the lowest model'),
       'router-aim-up': detour || (nextFamily(aimFrom, 1) ? '' : 'Already the highest model'),
-      'router-arrow-down': lock || (shiftEffort(shownEffort, -1) === shownEffort ? 'Already the lowest effort' : ''),
-      'router-arrow-up': lock || (shiftEffort(shownEffort, 1) === shownEffort ? 'Already the highest effort' : ''),
+      'router-arrow-down': lock || (shiftEffort(shownEffort, -1, f.range) === shownEffort ? 'Already the lowest allowed effort' : ''),
+      'router-arrow-up': lock || (shiftEffort(shownEffort, 1, f.range) === shownEffort ? 'Already the highest allowed effort' : ''),
     }
     // An arrow: a button, or where it can't act a grey glyph that takes no press. Its reason is a card drawn last in the
     // row (an absolute Box paints only over what comes before it) and shown while the pointer is on the glyph, through a
@@ -2014,7 +2025,8 @@ export const register: Register = on => {
       </Box>
     )
     // An offer gets its own row, so the model and the savings above never truncate; buttons do the switch.
-    const offer = f.v.isOn ? await read($, advice) : null
+    const advised = f.v.isOn ? await read($, advice) : null
+    const offer = advised && offerable(advised.model, f.feats) === advised.model ? advised : null
     const isNew = (await $.session.usage().catch(() => undefined))?.context.tokens === undefined // nothing answered yet: no cache to lose
     const from = await $.session.model()
     const press = (model: string) => <Button key="router-switch" variant="primary" label={switchLabel(s, from, model)} onPress={() => switchChat($, s, model)} />
@@ -2291,6 +2303,14 @@ export const register: Register = on => {
       </Box>
     ))
 
+    // The allowed efforts, one line an end; a level past the other end brings that end along
+    const LEVELS: Array<[string, string]> = [['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']]
+    const rangeEnd = (end: 'min' | 'max', when: string, levels: Array<[string, string]>) => (
+      <Box key={`router-range-${end}`} flexDirection="row" flexWrap="wrap" alignItems="center" columnGap={2} {...rowAir(e)}>
+        <Box width={7} flexShrink={0}><Text dimColor>{when}</Text></Box>{choices(`router-range-${end}`, levels, f.range[end], v => setEffortRange($, moveRange(f.range, end, v)))}
+      </Box>
+    )
+
     // Compact at: this chat's own point (the router compacts it between turns), on a slider coloured by cost
     const at = await compactAtSetting($)
     const isSized = bd?.autocompactSource === 'settings' || bd?.autocompactSource === 'env' // a size of the person's own, not auto
@@ -2364,7 +2384,7 @@ export const register: Register = on => {
         )
         return field('router-move', 'Move', <Box key="router-move-col" flexDirection="column" flexShrink={1} {...rowAir(e)}>{line('Now', false)}{line('After compact', true)}</Box>)
       })(),
-      field('router-effort', 'Effort', choices('router-effort', [['auto', 'Auto'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']], picked.effort ?? 'auto', v => setChatEffort($, s, v === 'auto' ? null : v), v => (v === 'auto' ? undefined : shade(model, v, 'dark')))),
+      field('router-effort', 'Effort', choices('router-effort', [['auto', 'Auto'], ...LEVELS.filter(([v]) => inRange(v, f.range) === v || v === picked.effort)], picked.effort ?? 'auto', v => setChatEffort($, s, v === 'auto' ? null : v), v => (v === 'auto' ? undefined : shade(model, v, 'dark')))),
       field('router-chat-awake', 'Keep awake', [...choices('router-chat-awake', ONOFF, f.chatAwake ? 'on' : 'off', v => setChatAwake($, s, v === 'on')), note('Wins over Everywhere.')]),
       field('router-compact', 'Compact at', (
         <Box key="router-compact-col" flexDirection="column" flexShrink={1} {...(e.surface === 'desktop' ? { gap: 1 } : {})}>
@@ -2388,6 +2408,14 @@ export const register: Register = on => {
       heading('router-h-all', 'Everywhere'),
       field('router-global', 'Routing', choices('router-global', ONOFF, globalOn ? 'on' : 'off', v => setScope($, s, 'global', v))),
       field('router-units', 'Units', [...choices('router-units', [['usd', 'Dollars'], ['plan', 'Plan %']], f.units, v => setUnits($, v === 'plan' ? 'plan' : 'usd')), note(!f.plan?.week ? 'no plan usage reported here' : f.plan.rate ? `1% of your week ≈ ${money(f.plan.rate)}` : 'Plan % starts after 3 points of use')]),
+      field('router-range', 'Efforts', (
+        <Box key="router-range-col" flexDirection="column" flexShrink={1} {...rowAir(e)}>
+          {rangeEnd('min', 'Lowest', LEVELS.slice(0, 3))}
+          {rangeEnd('max', 'Highest', LEVELS.slice(1))}
+          {note('for the router and subagents; one you ask for still wins')}
+        </Box>
+      )),
+      feat('fable', 'Fable tips', 'offer Fable when a task fits it'),
       feat('autoSwitch', 'Move down', 'to a cheaper model when the cache rebuild pays back'),
       feat('sizing', 'Helpers', 'reader and researcher on Haiku or Sonnet by job size'),
       feat('pastes', 'Big pastes', 'over 10K tokens: a cheaper model reads it first'),

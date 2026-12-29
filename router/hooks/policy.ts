@@ -192,8 +192,31 @@ export function parseMood(reply: string, passAt = 0.7): Mood | undefined {
 // costs nothing; the 2nd raises, the 4th raises again and offers the next model).
 export const RAISE_MAX = 2
 export const raiseSteps = (unhappy: number) => Math.floor(unhappy / 2)
-// The band's effort arrows: steps up (+) or down (-) from the router's own pick, kept inside the ladder.
-export const shiftEffort = (effort: string, steps: number) => { const r = effortRank(effort); return r < 0 ? effort : EFFORTS[Math.max(0, Math.min(EFFORTS.length - 1, r + steps))]! }
+// The efforts the router and subagents may run at (Settings > Effort range); your own pick in the chat goes past it.
+export type EffortRange = { min: string; max: string }
+export const EFFORT_RANGE: EffortRange = { min: 'low', max: 'high' } // owner, 2026-12-29
+// A stored range; a broken or upside-down one is the default.
+export function effortRangeOf(kept: unknown): EffortRange {
+  const { min = '', max = '' } = (kept ?? {}) as Partial<EffortRange>
+  return effortRank(min) >= 0 && effortRank(min) <= effortRank(max) ? { min, max } : EFFORT_RANGE
+}
+// One end moved; the other end comes along when it would be passed.
+export function moveRange(range: EffortRange, end: 'min' | 'max', to: string): EffortRange {
+  const next = { ...range, [end]: to }
+  return effortRank(next.min) <= effortRank(next.max) ? next : { min: to, max: to }
+}
+// The nearest allowed effort. No range, or a thinking budget (a number): as it is.
+export function inRange(effort: string, range?: EffortRange): string {
+  const r = effortRank(effort)
+  return !range || r < 0 ? effort : EFFORTS[Math.max(effortRank(range.min), Math.min(effortRank(range.max), r))]!
+}
+// The band's effort arrows: steps up (+) or down (-), kept inside the range; at its end, or already past it, the effort stays.
+export function shiftEffort(effort: string, steps: number, range?: EffortRange): string {
+  const r = effortRank(effort)
+  if (r < 0) return effort
+  const to = inRange(EFFORTS[Math.max(0, Math.min(EFFORTS.length - 1, r + steps))]!, range)
+  return (effortRank(to) - r) * steps > 0 ? to : effort
+}
 export function raiseEffort(effort: string, steps: number): string {
   const r = effortRank(effort)
   return r < 0 || steps <= 0 ? effort : EFFORTS[Math.min(EFFORTS.length - 1, r + Math.min(steps, RAISE_MAX))]!

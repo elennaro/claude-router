@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface } from 'claude-code'
 
 import type { Features } from '../types'
-import { AWAKE_DEFAULT_HOURS, AWAKE_HOURS } from './policy'
+import { AWAKE_DEFAULT_HOURS, AWAKE_HOURS, EFFORT_RANGE, type EffortRange, effortRangeOf } from './policy'
 
 // Keep awake (this chat's and Everywhere's), the other Everywhere switches, this chat's compact point and the saved per-chat prefs:
 // the one place that reads, resolves, saves and follows them. (Routing mode and effort pick resolve in register.tsx for now: step 3.)
@@ -13,10 +13,11 @@ import { AWAKE_DEFAULT_HOURS, AWAKE_HOURS } from './policy'
 // and functions that can change keep awake's resolved value return true then: the caller re-arms its timer.
 // (This chat's effort pick lives on the chat atom, with its model, in register.tsx; it is saved through keepPrefs.)
 
-const FEATURES_ON: Features = { autoSwitch: true, sizing: true, pastes: true, awake: true, labels: false } // labels: training data stays off until switched on
+const FEATURES_ON: Features = { autoSwitch: true, sizing: true, pastes: true, awake: true, labels: false, fable: false } // labels: training data stays off until switched on; fable: no Fable tips for now (owner, 2026-12-29)
 const features = atom({ plugin: 'router', key: 'features' } as const, FEATURES_ON) // the Everywhere switches
 const units = atom({ plugin: 'router', key: 'units' } as const, 'usd' as 'usd' | 'plan')
 const awakeHours = atom({ plugin: 'router', key: 'awakeHours' } as const, AWAKE_DEFAULT_HOURS)
+const efforts = atom({ plugin: 'router', key: 'efforts' } as const, EFFORT_RANGE)
 const chatAwake = atom({ plugin: 'router', key: 'chatAwake' } as const, null as boolean | null) // this chat's own keep awake; null: as Everywhere
 const compactAt = atom({ plugin: 'router', key: 'compactAt' } as const, null as number | null) // this chat's own compact point; null: Claude Code's
 
@@ -26,6 +27,8 @@ export function everywhere($: EngineInterface): Promise<Features> { return read(
 export function unitsSetting($: EngineInterface): Promise<'usd' | 'plan'> { return read($, units) }
 /** How long keep awake keeps an idle chat warm, Everywhere. */
 export function awakeHoursSetting($: EngineInterface): Promise<number> { return read($, awakeHours) }
+/** The efforts the router and subagents may run at, Everywhere. */
+export function effortRange($: EngineInterface): Promise<EffortRange> { return read($, efforts) }
 /** This chat's own compact point; null: Claude Code's. */
 export function compactAtSetting($: EngineInterface): Promise<number | null> { return read($, compactAt) }
 
@@ -39,6 +42,12 @@ export async function setUnits($: EngineInterface, u: 'usd' | 'plan') {
 export async function setAwakeHours($: EngineInterface, h: number) {
   await update($, awakeHours, () => h)
   await $.store.set('awakeHours', h)
+}
+
+/** The allowed efforts, for this session and every later one. */
+export async function setEffortRange($: EngineInterface, range: EffortRange) {
+  await update($, efforts, () => range)
+  await $.store.set('efforts', range)
 }
 
 export type ChatMode = 'off' | 'effort' | 'models' | 'both'
@@ -131,6 +140,9 @@ export async function followEverywhere($: EngineInterface): Promise<boolean> {
   const stored = Number(await $.store.get('awakeHours').catch(() => undefined))
   const h = AWAKE_HOURS.includes(stored) ? stored : AWAKE_DEFAULT_HOURS
   if (h !== (await read($, awakeHours))) await update($, awakeHours, () => h)
+  const range = effortRangeOf(await $.store.get('efforts').catch(() => undefined))
+  const old = await read($, efforts)
+  if (range.min !== old.min || range.max !== old.max) await update($, efforts, () => range)
   const own = await read($, chatAwake)
   return resolveAwake(own, f.awake) !== resolveAwake(own, was.awake)
 }
