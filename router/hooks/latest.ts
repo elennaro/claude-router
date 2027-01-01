@@ -34,15 +34,16 @@ export function newestCodex(cache: unknown): Record<string, Pick> {
 }
 
 // Antigravity: `agy models` prints "<slug>\t<name>" lines; the effort is part of the slug (gemini-4-argon-high).
+// A family may carry no version (gemini-helium-high): it counts as version 0, so a numbered one replaces it.
 export function newestAgy(text: string): Record<string, Pick> {
   const seen: Record<string, Record<string, Pick>> = {} // family -> version -> pick
   for (const line of text.split(/\r?\n/)) {
     const slug = line.split('\t')[0]!.trim()
-    const hit = /^gemini-(\d+(?:\.\d+)*)-([a-z]+)-(low|medium|high|xhigh|max)$/i.exec(slug)
+    const hit = /^gemini-(?:(\d+(?:\.\d+)*)-)?([a-z]+)-(low|medium|high|xhigh|max)$/i.exec(slug)
     if (!hit) continue
-    const [, version, family] = hit as unknown as [string, string, string]
-    const byVer = (seen[family.toLowerCase()] ??= {})
-    const p = (byVer[version] ??= { slug: `gemini-${version}-${family.toLowerCase()}`, version, efforts: [] })
+    const version = hit[1] ?? '0', family = hit[2]!.toLowerCase()
+    const byVer = (seen[family] ??= {})
+    const p = (byVer[version] ??= { slug: slug.slice(0, slug.lastIndexOf('-')), version, efforts: [] })
     p.efforts.push(hit[3]!.toLowerCase())
   }
   const out: Record<string, Pick> = {}

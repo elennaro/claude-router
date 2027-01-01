@@ -29,6 +29,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.47** Antigravity's Helium can be picked for a role in `routing.json` (`{ "family": "helium", "effort": "medium" }`). The router skipped it, because `agy models` lists it without a version number.
 - **0.9.46** Codex side jobs can delete. Codex asked for approval before a forced delete, and with nobody to ask the command failed. With `write: true` it now never asks, and its brief says to delete without force: Codex itself refuses `Remove-Item -Force`, `del /f`, `rd /s /q` and `rm -f` whatever its flags, so a file that needs force is left and named in the answer.
 - **0.9.45** `write: true` now gives Codex and Antigravity full access: any file you can change or delete, any program, the internet, with nothing asked and no folder limit. Say in the brief what they may change. Without it they stay read-only.
 - **0.9.44** A crash or power cut could leave the router's settings file full of zeros; from then on every session started without `/route` and without the Codex and Antigravity tools, and said nothing. The router now replaces such a file, tells you that Settings start from their defaults, and brings the tools up even when it cannot. Every Codex and Antigravity brief now opens with a rule: never open, print, copy or send files that hold keys, passwords or tokens.

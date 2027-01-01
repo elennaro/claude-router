@@ -27,6 +27,8 @@ const AGY = [
   'gemini-4-argon-high\tGemini 4 Argon (High)',
   'gemini-4-hydrogen-high\tGemini 4 Hydrogen (High)',
   'gemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)',
+  'gemini-helium-medium\tGemini Helium (Medium)',
+  'gemini-helium-high\tGemini Helium (High)',
   'gemini-3.8-flash-low\tGemini 3.8 Flash (Low)',
   'gemini-3.10-flash-low\tGemini 3.10 Flash (Low)',
   'gemini-pro-orchestrator-g1-pro\tOrchestrator (Argon)',
@@ -271,6 +273,9 @@ test('the newest listed version wins per family; hidden models never', async () 
   expect(newestCodex(undefined)).toEqual({})
   const a = newestAgy(AGY)
   expect(a.argon).toEqual({ slug: 'gemini-4-argon', version: '4', efforts: ['medium', 'high'] })
+  // a family listed without a version is usable, and a numbered one replaces it (owner ask 2027-01-01)
+  expect(a.helium).toEqual({ slug: 'gemini-helium', version: '0', efforts: ['medium', 'high'] })
+  expect(newestAgy('gemini-helium-high\ngemini-5-helium-high').helium?.slug).toBe('gemini-5-helium')
   expect(a.hydrogen?.efforts).toEqual(['high', 'xhigh'])
   expect(a.flash?.slug).toBe('gemini-3.10-flash') // 3.10 is newer than 3.8
   expect(cmpVersion('6.10', '6.9') > 0).toBe(true)
