@@ -320,7 +320,7 @@ function appCompact(on: any, $: any, compacted: (e: { instructions?: string }) =
 }
 
 // Fable tips and every effort are on here, so the tests reach them; `shipped` starts from the plugin's own defaults.
-function wire(on: any, opts: { shipped?: boolean; broken?: () => boolean; batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
+function wire(on: any, opts: { shipped?: boolean; broken?: () => boolean; batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }>; cli?: (argv: Array<string>) => string | undefined }) {
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -360,6 +360,8 @@ function wire(on: any, opts: { shipped?: boolean; broken?: () => boolean; batche
   on('process.run', (_: unknown, e: { argv: Array<string>; init?: { stdin?: string } }) => {
     opts.argv?.push(e.argv)
     if (opts.runFails) return { value: { exitCode: 1, stdout: '', stderr: 'no node', isStdoutTruncated: false, isStderrTruncated: false } }
+    const said = opts.cli?.(e.argv)
+    if (said !== undefined) return { value: { exitCode: 0, stdout: said, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
     const steps = (JSON.parse(e.init?.stdin ?? '{}').steps ?? []) as Array<Step>
     opts.batches?.push(steps)
     return { value: { exitCode: 0, stdout: JSON.stringify(steps.map(x => (x.all ? (opts.select?.(x.sql, x.params) ?? []) : null))), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
@@ -409,13 +411,36 @@ test('a store file a crash filled with zeros is replaced, and the session still 
   on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
   expect(files['/home/.claude/plugins/store/router.json']).toBe('{}')
-  expect(tools).toEqual(['codex', 'antigravity'])
+  expect(tools).toEqual(['codex', 'antigravity', 'balance'])
   expect(toasts.join()).toContain('settings file was damaged')
   // the repair does not take (a read-only disk): the tools still come
   stuck = true
   tools.length = 0
   await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
-  expect(tools).toEqual(['codex', 'antigravity'])
+  expect(tools).toEqual(['codex', 'antigravity', 'balance'])
+})
+
+test('the balance tool answers from both CLIs and Claude, and refuses a role it does not know', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const reset = new Date(Date.now() + 84 * 3_600_000)
+  const running = async () => JSON.parse((await $.tool.call({ tool: 'mcp__router__balance', role: 'quick' })).result).antigravity.running_in_this_session
+  let during = -1
+  on('process.spawn', async function* () { during = await running(); yield { stream: 'stdout', text: 'ok' }; return { value: { code: 0, signal: null } } })
+  on('clock.now', () => ({ value: 1_000 }))
+  on('clock.after', () => new Promise(() => undefined)) // no time limit runs out here
+  wire(on, {
+    ownClock: true, sent: [], rateLimits: [{ kind: 'seven_day', percentUsed: 75 }],
+    cli: argv => (argv.join(' ') === 'agy models' ? 'gemini-4-hydrogen-low\tHydrogen' : argv.join(' ') === 'agy usage' ? `Gemini Models\tWeekly Limit Remaining\t97%\t${reset.toISOString()}` : argv.at(-1)?.startsWith('codex') ? JSON.stringify([{ usedPercent: 52, windowDurationMins: 10080, resetsAt: reset.getTime() / 1000 }]) : undefined),
+  })
+  on('tool.register', (_: unknown, e: { name: string }) => ({ value: { tool: e.name } }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const told = JSON.parse((await $.tool.call({ tool: 'mcp__router__balance', role: 'quick' })).result)
+  expect(told.pick).toMatchObject({ service: 'antigravity', role: 'quick', family: 'hydrogen', effort: 'low' })
+  expect([told.codex.week_left_pct, told.antigravity.week_left_pct, told.claude.week_left_pct, told.codex.running_in_this_session]).toEqual([48, 97, 25, 0])
+  expect((await $.tool.call({ tool: 'mcp__router__balance', role: 'hard' })).deny).toContain('balance needs a role')
+  // a job under way is counted, and no longer once it ends
+  expect((await $.tool.call({ tool: 'mcp__router__antigravity', role: 'quick', brief: 'x' })).result).toContain('ok')
+  expect([during, await running()]).toEqual([1, 0])
 })
 
 test('a class sets the turn effort, a new unclassed task resets it, a chosen effort is kept', { timeoutMs: 20_000 }, async (engine, on) => {

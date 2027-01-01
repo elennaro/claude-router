@@ -11,6 +11,7 @@ A Claude Code plugin (a "mod": a TypeScript hooks module the engine loads) that 
 - `router/hooks/policy.ts`: pure routing logic and the built-in config `BUILTIN`. Calibrated defaults live here, never only in a user's `~/.claude/routing.json`.
 - `router/hooks/db.ts`: the ledger. All SQL and the node runner text; the plugin writes the runner to `~/.claude/router/sqlite.mjs` and sends it batches on stdin.
 - `router/hooks/outside.ts`: Codex and Antigravity tools, price and CLI version checks.
+- `router/hooks/balance.ts`: what is left of the Codex, Antigravity and Claude plans, and which outside service should take the next job.
 - `router/hooks/view.ts`: band, Stats card and Board HTML.
 - `router/hooks/guard.ts`: `shield`, so a router bug never blocks the person's prompt, tool call, subagent or compaction; `healStore`, which replaces a store file a crash left unreadable.
 - `router/hooks/latest.ts`: newest model per family from each outside CLI's own list (no model version written anywhere).

@@ -43,7 +43,7 @@ async function findCodexExe($: EngineInterface, root: string, arm: boolean): Pro
 
 // npm installs Codex as a .cmd shim on Windows, which cannot start without a shell. Its node launcher spawns codex.exe
 // and forwards no kill on Windows, so a stopped call left codex.exe running: codex.exe is run itself when found.
-const codexBin = (v: Env) => (v.windows ? (v.codexExe ? [v.codexExe] : ['node', `${v.npmRoot}/@openai/codex/bin/codex.js`]) : ['codex'])
+export const codexBin = (v: Env) => (v.windows ? (v.codexExe ? [v.codexExe] : ['node', `${v.npmRoot}/@openai/codex/bin/codex.js`]) : ['codex'])
 const npmBin = (v: Env) => (v.windows ? ['cmd', '/c', 'npm'] : ['npm'])
 
 async function readJson($: EngineInterface, path: string): Promise<unknown> {

@@ -5,12 +5,13 @@ import type { Advice, Away, Cache, ChatModel, Cold, Features, Hint, Mix, Plan, S
 import { BOARD, SWEEP, cleanupSteps, effortRow, type EffortOf, livesQuery, livesOf, type Step, type Totals, addCache, bucketsOf, dayRow, labelOf, run, sessionRow, spawnRow, spendOf, spendSinceQuery, totalsOf, totalsQuery, usageRow, switchRow, labelRow, moodRow, adjustRow, adjustModelRow } from './db'
 import { type ChatMode, awakeHoursSetting, awakeSetting, compactAtSetting, effortRange, everywhere, followEverywhere, forgetPrefs, keepPrefs, mayNudge, restorePrefs, savedPrefs, setAwakeHours, setEffortRange, setEverywhere, setOwnAwake, setOwnCompactAt, setUnits, unitsSetting } from './chat-settings'
 import { decideEffort, decideModel, modeSwitches } from './decide'
+import { advise, claudeLimits, readLimits, report } from './balance'
 import { healStore, shield } from './guard'
 import { type SliderProps, sliderSvg } from './slider'
 import { VERSION } from './version'
 import { claudeFamily } from './latest'
 import {
-  type AgentName, type Call, type Env, type PriceCheck, type Tool, type Versions, ROLES, agyModels, checkPrices, checkVersions, codexModels,
+  type AgentName, type Call, type Role, type Env, type PriceCheck, type Tool, type Versions, ROLES, agyModels, checkPrices, checkVersions, codexModels,
   LIMIT_MIN, MAX_MIN, env, runAgy, runCodex, updateTool, versions,
 } from './outside'
 import {
@@ -1367,12 +1368,23 @@ async function runUpdate($: EngineInterface, s: State, tool: Tool): Promise<stri
   }
 }
 
+const running: Record<AgentName, number> = { codex: 0, antigravity: 0 } // this session's calls now under way
+
+// The balance tool: which outside service should take the next job, by what is left of each plan
+async function balance($: EngineInterface, s: State, role: Role) {
+  if (!ROLES.includes(role)) return { deny: `router: balance needs a role (${ROLES.join(', ')})` }
+  const [outside, own] = await Promise.all([readLimits($, await where($, s)), $.session.usage().catch(() => undefined)])
+  const now = Date.now()
+  return { result: report(advise(role, outside, s.cfg.outside, now), { ...outside, claude: claudeLimits(own?.rateLimits) }, running, now) }
+}
+
 // Outside agents: always the newest model of the role's family, the owner's standard flags.
 async function answer($: EngineInterface, s: State, agent: AgentName, call: Call) {
   const tier = s.cfg.outside[agent]?.[call.role]
   if (!tier) return { deny: `router: no ${agent} role "${call.role}" in routing.json (roles: ${ROLES.join(', ')})` }
   const v = await where($, s)
-  const a = agent === 'codex' ? await runCodex($, v, tier, call, await codexModels($, v)) : await runAgy($, tier, call, await agyModels($))
+  running[agent]++
+  const a = await (agent === 'codex' ? codexModels($, v).then(m => runCodex($, v, tier, call, m)) : agyModels($).then(m => runAgy($, tier, call, m))).finally(() => { running[agent]-- })
   if ('error' in a) return { deny: `router: ${a.error}` }
   await $.ui.status(`${agent} ${call.role} · ${a.model} ${a.effort}`)
   return { result: `[${agent} ${a.model}, effort ${a.effort}]\n\n${a.text}` }
@@ -1425,6 +1437,15 @@ export const register: Register = on => {
         },
       }).catch(() => undefined)
     }
+    await $.tool.register({
+      name: 'balance',
+      description: 'Which outside service should take the next job. Reads what is left of the Codex and Antigravity plans now (free, no model call, about 3 seconds) and of Claude as last reported, and picks the service with more left for the time until its weekly reset, with the model family and effort of the role. Call it before you hand out a job, then call the picked service with the same role. A number it cannot read is "unknown". Answers JSON.',
+      inputSchema: {
+        type: 'object',
+        properties: { role: { type: 'string', enum: [...ROLES], description: 'The kind of job: deep for a hard one; review for plain code, tests and reading; validate for a check or a vote; visual for images; quick for a lookup' } },
+        required: ['role'],
+      },
+    }).catch(() => undefined)
     await seat($, s)
     // the weekly CLI check runs after the session is up, never holding the first prompt
     $.clock.after(5_000, async () => { await refreshTools($, s); await sweep($, s, '', 24 * 60 * 60 * 1000) })
@@ -1433,6 +1454,9 @@ export const register: Register = on => {
 
   on('tool.call', { tool: 'mcp__router__codex' }, async ($, e) => answer($, s, 'codex', e as unknown as Call).catch((err: unknown) => ({ deny: `router: codex call failed: ${String(err).slice(0, 300)}` })))
   on('tool.call', { tool: 'mcp__router__antigravity' }, async ($, e) => answer($, s, 'antigravity', e as unknown as Call).catch((err: unknown) => ({ deny: `router: antigravity call failed: ${String(err).slice(0, 300)}` })))
+
+  // a pattern, not the name: a name missing from the types Claude Code generated sends tsc out of memory
+  on('tool.call', { tool: /^mcp__router__balance$/ }, async ($, e) => balance($, s, (e as unknown as { role: Role }).role).catch((err: unknown) => ({ deny: `router: balance failed: ${String(err).slice(0, 300)}` })))
 
   // Session-check triggers: a compaction, a finished task list, an approved plan (every 20 prompts: prompt.submit).
   // Each runs after its event in the background, so nothing waits on Haiku.
