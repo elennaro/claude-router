@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { claudeFamily, cmpVersion, fitEffort, isSanePrices, newestAgy, newestCodex, parsePrices, versionIn } from '../hooks/latest'
-import { env, runAgy, runCodex } from '../hooks/outside'
+import { KEYS_RULE, agyModels, env, runAgy, runCodex } from '../hooks/outside'
 import { BUILTIN, BUILTIN_PRICE, classifyByRules, explicitAsk, isContinuation, merge } from '../hooks/policy'
 
 // The shape `codex debug models` writes to ~/.codex/models_cache.json (fields trimmed).
@@ -53,8 +53,31 @@ test('Codex runs read-only with the standard flags, web search, the unelevated W
     '-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=high', '-c', 'web_search="live"', '-c', 'windows.sandbox="unelevated"',
     '-C', '/proj', '-o', '/home/.claude/router/codex/answer-5.md', '-',
   ])
-  expect(runs[0]!.stdin).toBe('check it')
+  expect(runs[0]!.stdin).toBe(`${KEYS_RULE}\n\ncheck it`)
   expect(files['/home/.claude/router/codex/answer-5.md']).toBe('') // nothing stays on disk
+})
+
+test('every job opens with the rule that keys and passwords stay closed (owner ask 2027-01-01)', async () => {
+  const briefs: Array<string> = []
+  const c = codexHost(async (_argv, o) => { briefs.push(o.stdin ?? ''); return { exitCode: 0, stdout: '', stderr: '' } })
+  const a = host(async argv => { briefs.push(argv[2]!); return { exitCode: 0, stdout: 'ok', stderr: '' } })
+  for (const write of [true, undefined]) {
+    await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'deep', brief: 'fix it', write } as any, SOL)
+    await runAgy(a.$ as any, { family: 'argon', effort: 'high' } as any, { role: 'deep', brief: 'fix it', write } as any, ARGON)
+  }
+  expect(briefs).toEqual(Array(4).fill(`${KEYS_RULE}\n\nfix it`))
+  expect(KEYS_RULE).toMatch(/never open, print, copy or send files that hold keys, passwords or tokens/)
+})
+
+test('a store that cannot be read never stops a Codex or Antigravity call', async () => {
+  const broken = async () => { throw new Error('store file /s.json is malformed') }
+  const files: Record<string, string> = {}
+  const c = host(async argv => { files[argv[argv.indexOf('-o') + 1]!] = 'done'; return { exitCode: 0, stdout: '', stderr: '' } }, {
+    store: { get: broken, set: broken }, fs: { write: async (p: string, t: string) => { files[p] = t }, read: async (p: string) => files[p] ?? '' },
+  })
+  expect(await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'quick', brief: 'x' }, SOL)).toMatchObject({ text: 'done' })
+  const $ = { store: { get: broken, set: broken }, process: { run: async () => ({ exitCode: 0, stdout: AGY, stderr: '' }) } }
+  expect((await agyModels($ as any)).hydrogen?.slug).toBe('gemini-4-hydrogen')
 })
 
 type Ran = { exitCode: number; stdout: string; stderr: string }
@@ -202,7 +225,7 @@ test('an Antigravity brief that starts with "-" cannot be read as a flag', async
   const runs: Array<Array<string>> = []
   const { $ } = host(async argv => { runs.push(argv); return { exitCode: 0, stdout: 'ok', stderr: '' } })
   await runAgy($ as any, { family: 'argon', effort: 'high' } as any, { role: 'visual', brief: '--help me review' }, { argon: { slug: 'gemini-4-argon', version: '4', efforts: ['high'] } } as any)
-  expect(runs[0]![2]).toBe('\n--help me review')
+  expect(runs[0]![2]).toBe(`${KEYS_RULE}\n\n--help me review`)
 })
 
 test('Antigravity runs with writes, commands and MCP denied for the session (owner case 2026-11-25: plan mode alone wrote a file)', async () => {

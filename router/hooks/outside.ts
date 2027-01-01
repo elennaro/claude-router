@@ -64,11 +64,11 @@ export async function codexModels($: EngineInterface, v: Env, force = false): Pr
 }
 
 export async function agyModels($: EngineInterface, force = false): Promise<Record<string, Pick>> {
-  const kept = (await $.store.get('agyModels')) as { at: number; text: string } | undefined
+  const kept = (await $.store.get('agyModels').catch(() => undefined)) as { at: number; text: string } | undefined
   if (!force && kept && Date.now() - kept.at < DAY) return newestAgy(kept.text)
   const r = await $.process.run(['agy', 'models'], { stdin: '', timeoutMs: 60_000 }).catch(() => undefined)
   if (r?.exitCode === 0 && Object.keys(newestAgy(r.stdout)).length) {
-    await $.store.set('agyModels', { at: Date.now(), text: r.stdout })
+    await $.store.set('agyModels', { at: Date.now(), text: r.stdout }).catch(() => undefined)
     return newestAgy(r.stdout)
   }
   return newestAgy(kept?.text ?? '')
@@ -92,6 +92,11 @@ const overrun = (who: string, min: number) => `${who} ran ${min} minute${min ===
 const tail = (t: string) => t.trim().slice(-1500)
 // the end of stderr without Codex's JSON tool-log lines, short enough to read in an error
 const lastOut = (t: string) => t.split(/\r?\n/).map(l => l.trim()).filter(l => l && !/^[[{]/.test(l)).join(' ').slice(-300).trim()
+
+// Opens every brief: both CLIs can read the whole disk, read-only included.
+// shortcut: a rule the model follows, not a lock; switch when both CLIs can deny paths to the commands they run
+export const KEYS_RULE = 'Rule for this whole job: never open, print, copy or send files that hold keys, passwords or tokens (.env files, private keys, credential, auth and token stores). If the job seems to need one, say so and stop.'
+const briefOf = (call: Call) => `${KEYS_RULE}\n\n${call.brief}`
 
 type Ran = { exitCode: number; stdout: string; stderr: string; timedOut: boolean }
 // $.process.run stops at ten minutes and keeps nothing it read. spawn streams instead, so a call can run longer and
@@ -128,9 +133,9 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
   if (!pick) return { error: `Codex lists no model in the "${tier.family}" family. Update Codex (router Settings), then try again.` }
   const effort = fitEffort(tier.effort, pick.efforts) ?? tier.effort
   // parallel calls (subagents) each need their own file: the count is taken in memory, at once, after one store read
-  slotBase ??= Promise.resolve($.store.get('codexSlot')).then(x => (x as number | undefined) ?? 0)
+  slotBase ??= Promise.resolve($.store.get('codexSlot')).then(x => (x as number | undefined) ?? 0, () => 0)
   const n = (await slotBase) + ++slotsTaken
-  await $.store.set('codexSlot', n)
+  await $.store.set('codexSlot', n).catch(() => undefined) // a broken store never stops a call
   const out = `${v.home}/.claude/router/codex/answer-${n % SLOTS}.md`
   await $.fs.write(out, '')
   const argv = [
@@ -141,7 +146,7 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
     // the brief goes on stdin ("-"): as an argument, one starting with "-" read as a flag (audit 2026-11-19)
     ...(call.dir ? ['-C', call.dir] : []), ...(call.images ?? []).flatMap(i => ['-i', i]), '-o', out, '-',
   ]
-  const r = await runFor($, argv, call.brief, min)
+  const r = await runFor($, argv, briefOf(call), min)
   const text = String(await $.fs.read(out).catch(() => '')).trim()
   // the slot is cleared once read: no answer stays on disk, and a failed call never returns an older answer
   // shortcut: two processes can still share a slot in the same moment (no delete, no lock in a mod); fine for a second opinion
@@ -171,8 +176,8 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   const model = `${pick.slug}-${effort}`
   // shortcut: agy has no image flag, so image paths are named in the brief for it to open itself; switch when agy gets one
   const images = (call.images ?? []).map(i => `\nLook at this image file: ${i}`).join('')
-  // -p is a plain flag and the brief a positional argument: one starting with "-" gets a leading newline, so no parser reads it as a flag
-  const brief = (call.brief.startsWith('-') ? `\n${call.brief}` : call.brief) + images
+  // the brief is a positional argument: with the keys rule in front it never starts with "-" and reads as a flag
+  const brief = briefOf(call) + images
   const mode = call.write === true ? ['--mode', 'accept-edits', '--settings', AGY_WRITE] : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
   const r = await runFor($, ['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text'], '', min, call.dir)
   const text = r.stdout.trim()

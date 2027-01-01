@@ -320,7 +320,7 @@ function appCompact(on: any, $: any, compacted: (e: { instructions?: string }) =
 }
 
 // Fable tips and every effort are on here, so the tests reach them; `shipped` starts from the plugin's own defaults.
-function wire(on: any, opts: { shipped?: boolean; batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
+function wire(on: any, opts: { shipped?: boolean; broken?: () => boolean; batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }> }) {
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -350,6 +350,7 @@ function wire(on: any, opts: { shipped?: boolean; batches?: Array<Array<Step>>; 
   }
   const open: Record<string, object> = opts.shipped ? {} : { features: { fable: true }, efforts: { min: 'low', max: 'max' } }
   on('store.get', (_: unknown, e: { key: string }) => {
+    if (opts.broken?.()) return { deny: 'router@claude-router: store file /home/.claude/plugins/store/router.json is malformed (the JSON is not an object)' }
     const kept = opts.store?.get(e.key)
     return { value: open[e.key] ? { ...open[e.key], ...(kept as object | undefined) } : kept }
   })
@@ -394,6 +395,27 @@ test('the system prompt asks the main model to hand lookups to subagents, once, 
   const text = (await $.prompt.compose({ tools: ['Agent'], model: 'claude-opus-5-5', promptModel: 'claude-opus-5-5', surfaces: ['desktop'], outputStyle: null, traits: [] })).sections.find((x: { id: string }) => x.id === 'router:delegate')
   expect(text.scope).toBe('session')
   expect(text.text).toContain('subagent')
+})
+
+test('a store file a crash filled with zeros is replaced, and the session still gets its tools (owner case 2026-12-23)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const files: Record<string, string> = { '/home/.claude/plugins/store/router.json': '\0\0\0' }
+  const tools: Array<string> = []
+  const toasts: Array<string> = []
+  let stuck = false
+  const broken = () => stuck || files['/home/.claude/plugins/store/router.json'] !== '{}'
+  wire(on, { sent: [], store: new Map(), files, broken })
+  on('tool.register', (_: unknown, e: { name: string }) => { tools.push(e.name); return { value: { tool: e.name } } })
+  on('ui.toast', (_: unknown, e: { text: string }) => { toasts.push(e.text); return { value: undefined } })
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  expect(files['/home/.claude/plugins/store/router.json']).toBe('{}')
+  expect(tools).toEqual(['codex', 'antigravity'])
+  expect(toasts.join()).toContain('settings file was damaged')
+  // the repair does not take (a read-only disk): the tools still come
+  stuck = true
+  tools.length = 0
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  expect(tools).toEqual(['codex', 'antigravity'])
 })
 
 test('a class sets the turn effort, a new unclassed task resets it, a chosen effort is kept', { timeoutMs: 20_000 }, async (engine, on) => {

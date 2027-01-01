@@ -5,7 +5,7 @@ import type { Advice, Away, Cache, ChatModel, Cold, Features, Hint, Mix, Plan, S
 import { BOARD, SWEEP, cleanupSteps, effortRow, type EffortOf, livesQuery, livesOf, type Step, type Totals, addCache, bucketsOf, dayRow, labelOf, run, sessionRow, spawnRow, spendOf, spendSinceQuery, totalsOf, totalsQuery, usageRow, switchRow, labelRow, moodRow, adjustRow, adjustModelRow } from './db'
 import { type ChatMode, awakeHoursSetting, awakeSetting, compactAtSetting, effortRange, everywhere, followEverywhere, forgetPrefs, keepPrefs, mayNudge, restorePrefs, savedPrefs, setAwakeHours, setEffortRange, setEverywhere, setOwnAwake, setOwnCompactAt, setUnits, unitsSetting } from './chat-settings'
 import { decideEffort, decideModel, modeSwitches } from './decide'
-import { shield } from './guard'
+import { healStore, shield } from './guard'
 import { type SliderProps, sliderSvg } from './slider'
 import { VERSION } from './version'
 import { claudeFamily } from './latest'
@@ -294,10 +294,10 @@ async function load($: EngineInterface, s: State) {
   await update($, modes, () => m)
   s.session = await $.session.id().catch(() => s.session)
   void flush($, s) // this project's totals for the band
-  const checked = (await $.store.get('prices')) as PriceCheck | undefined
+  const checked = (await $.store.get('prices').catch(() => undefined)) as PriceCheck | undefined
   if (checked?.table) setPrices(checked.table) // last week's check of the pricing page
   // before 0.9.29 the cache guard kept a global per-message effort state; a pause now lives in the chat only (owner, 2026-12-10)
-  if ((await $.store.get('perMessage')) !== undefined) await $.store.delete('perMessage')
+  if ((await $.store.get('perMessage').catch(() => undefined)) !== undefined) await $.store.delete('perMessage').catch(() => undefined)
   await update($, view, (v): RouterView => ({ ...v, isOn: s.cfg.mode !== 'off', autoEffort: s.cfg.autoEffort }))
   // a reload starts the module empty while the session's atoms stay: take the chat's switches back from them
   const v = await read($, view)
@@ -1390,6 +1390,7 @@ export const register: Register = on => {
 
   on('session.start', async ($, e, next) => {
     s.headless = !e.isInteractive // until a surface attaches: claude -p never gets one
+    await healStore($)
     await load($, s)
     s.gapStart = (await gapsOf($)).find(g => g.s === s.session && g.end === null)?.start ?? 0 // a gap left open before a restart
     await restoreAgents($, s)
