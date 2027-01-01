@@ -98,6 +98,11 @@ const lastOut = (t: string) => t.split(/\r?\n/).map(l => l.trim()).filter(l => l
 export const KEYS_RULE = 'Rule for this whole job: never open, print, copy or send files that hold keys, passwords or tokens (.env files, private keys, credential, auth and token stores). If the job seems to need one, say so and stop.'
 const briefOf = (call: Call) => `${KEYS_RULE}\n\n${call.brief}`
 
+// Full access for Codex. exec has nobody to ask, so a command it would ask about fails ("approval request failed"): never
+// ask. A forced delete is still refused by Codex itself, its bypass flag included (0.179), so the brief says how to delete.
+const CODEX_WRITE = ['-s', 'danger-full-access', '-c', 'approval_policy="never"']
+export const DELETE_RULE = 'Codex refuses forced deletes (Remove-Item -Force, del /f, rd /s /q, rm -f). Delete without force, for example Remove-Item -Recurse. If something can be deleted only by force, leave it and name it in your answer.'
+
 type Ran = { exitCode: number; stdout: string; stderr: string; timedOut: boolean }
 // $.process.run stops at ten minutes and keeps nothing it read. spawn streams instead, so a call can run longer and
 // keep what was written; leaving its loop kills the child.
@@ -139,14 +144,14 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
   const out = `${v.home}/.claude/router/codex/answer-${n % SLOTS}.md`
   await $.fs.write(out, '')
   const argv = [
-    ...codexBin(v), 'exec', '--ephemeral', '--disable', 'plugins', '-s', call.write === true ? 'danger-full-access' : 'read-only', '--skip-git-repo-check',
+    ...codexBin(v), 'exec', '--ephemeral', '--disable', 'plugins', ...(call.write === true ? CODEX_WRITE : ['-s', 'read-only']), '--skip-git-repo-check',
     '-m', pick.slug, '-c', `model_reasoning_effort=${effort}`, '-c', 'web_search="live"', // tools.web_search is gone; top-level web_search is cached|live|disabled (Codex 0.17x)
     // the elevated Windows sandbox runs the first command only, then every one fails (seen in Codex 0.13x, 2026-10)
     ...(v.windows ? ['-c', 'windows.sandbox="unelevated"'] : []),
     // the brief goes on stdin ("-"): as an argument, one starting with "-" read as a flag (audit 2026-11-19)
     ...(call.dir ? ['-C', call.dir] : []), ...(call.images ?? []).flatMap(i => ['-i', i]), '-o', out, '-',
   ]
-  const r = await runFor($, argv, briefOf(call), min)
+  const r = await runFor($, argv, call.write === true ? `${DELETE_RULE}\n${briefOf(call)}` : briefOf(call), min)
   const text = String(await $.fs.read(out).catch(() => '')).trim()
   // the slot is cleared once read: no answer stays on disk, and a failed call never returns an older answer
   // shortcut: two processes can still share a slot in the same moment (no delete, no lock in a mod); fine for a second opinion

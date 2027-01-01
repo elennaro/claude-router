@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { claudeFamily, cmpVersion, fitEffort, isSanePrices, newestAgy, newestCodex, parsePrices, versionIn } from '../hooks/latest'
-import { KEYS_RULE, agyModels, env, runAgy, runCodex } from '../hooks/outside'
+import { DELETE_RULE, KEYS_RULE, agyModels, env, runAgy, runCodex } from '../hooks/outside'
 import { BUILTIN, BUILTIN_PRICE, classifyByRules, explicitAsk, isContinuation, merge } from '../hooks/policy'
 
 // The shape `codex debug models` writes to ~/.codex/models_cache.json (fields trimmed).
@@ -65,7 +65,9 @@ test('every job opens with the rule that keys and passwords stay closed (owner a
     await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'deep', brief: 'fix it', write } as any, SOL)
     await runAgy(a.$ as any, { family: 'argon', effort: 'high' } as any, { role: 'deep', brief: 'fix it', write } as any, ARGON)
   }
-  expect(briefs).toEqual(Array(4).fill(`${KEYS_RULE}\n\nfix it`))
+  const plain = `${KEYS_RULE}\n\nfix it`
+  // Codex refuses a forced delete whatever its flags, so its side jobs are told how to delete (owner ask 2027-01-01)
+  expect(briefs).toEqual([`${DELETE_RULE}\n${plain}`, plain, plain, plain])
   expect(KEYS_RULE).toMatch(/never open, print, copy or send files that hold keys, passwords or tokens/)
 })
 
@@ -251,13 +253,13 @@ test('write: true gives Codex and Antigravity full access; anything else stays r
     await runAgy($ as any, { family: 'argon', effort: 'high' } as any, call, argon)
   }
   const [cw, aw, cs, as, cr, ar] = runs.map(a => a.join(' '))
-  expect(cw).toContain('-s danger-full-access')
+  expect(cw).toContain('-s danger-full-access -c approval_policy="never"')
   expect(aw).toContain('--mode accept-edits --dangerously-skip-permissions')
   expect(aw).not.toContain('--settings') // no deny rule of ours narrows it
   for (const c of [cs, cr]) expect(c).toContain('-s read-only')
   for (const a of [as, ar]) expect(a).toContain('--mode plan --settings')
   // until 0.9.44 no call at all might use these; since the owner's word of 2027-01-01 only write: true does
-  for (const a of [cs, as, cr, ar]) expect(a).not.toMatch(/danger-full-access|--dangerously|--mode auto/)
+  for (const a of [cs, as, cr, ar]) expect(a).not.toMatch(/danger-full-access|approval_policy|--dangerously|--mode auto/)
 })
 
 test('the newest listed version wins per family; hidden models never', async () => {

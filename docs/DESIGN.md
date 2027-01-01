@@ -16,7 +16,7 @@ Terms are defined in [GLOSSARY.md](../GLOSSARY.md).
 
 ## Outside agents
 9. The plugin adds tools for Codex and Antigravity. Claude passes a role, a brief, a folder and optional images. The plugin builds the command with the newest model for that role, the role's effort and your standard flags.
-   - Read-only is the default, for second opinions. `write: true` runs a side job with full access (owner, 2027-01-01; before that Codex was held to the work folder): Codex `-s danger-full-access`, agy `--mode accept-edits --dangerously-skip-permissions`. Codex's Windows sandbox with network on also broke web requests (`SEC_E_NO_CREDENTIALS`). These are our choices, not vendor rules.
+   - Read-only is the default, for second opinions. `write: true` runs a side job with full access (owner, 2027-01-01; before that Codex was held to the work folder): Codex `-s danger-full-access -c approval_policy="never"` (Codex refuses forced deletes even with its bypass flag, 0.179, so the brief says to delete without force), agy `--mode accept-edits --dangerously-skip-permissions`. Codex's Windows sandbox with network on also broke web requests (`SEC_E_NO_CREDENTIALS`). These are our choices, not vendor rules.
    - Every brief opens with `KEYS_RULE`: files with keys, passwords or tokens stay closed (owner, 2027-01-01). An instruction, not a lock: both CLIs can read the whole disk, read-only included.
    - Claude may also run `codex` or `agy` in Bash; the router does not stop it (owner, 2026-11-30: the old block sent every call to the tool and hit commands that only named them).
    - Skills and memories that hard-code a model are updated to use the tool.
