@@ -78,7 +78,7 @@ let slotBase: Promise<number> | undefined
 let slotsTaken = 0
 
 // write: a side job with full access (any file, any program, the internet; owner, 2027-01-01); read-only is our default for second opinions, not a vendor rule
-export type Call = { role: Role; brief: string; dir?: string; images?: Array<string>; write?: boolean; timeout_min?: number }
+export type Call = { role: Role; brief: string; dir?: string; images?: Array<string>; write?: boolean; timeout_min?: number; background?: boolean }
 export type Answer = { text: string; model: string; effort: string } | { error: string }
 
 // Minutes a call may run (owner case 2026-12-03: a 900-line review lost 10 minutes of work three times)

@@ -707,7 +707,7 @@ async function awakeStop($: EngineInterface, s: State, model: string, now: numbe
 async function isDone($: EngineInterface, s: State): Promise<boolean> {
   const msgs = ((await $.session.messages().catch(() => [])) as Array<SessionMessage>) ?? []
   const a = msgs.findLastIndex(m => m.role === 'assistant' && m.text.trim())
-  const asked = a < 0 ? undefined : msgs.slice(0, a).findLast(m => m.role === 'user' && m.text.trim() && !m.toolResults?.length && m.text !== AWAKE_TEXT)
+  const asked = a < 0 ? undefined : msgs.slice(0, a).findLast(m => m.role === 'user' && m.text.trim() && !m.toolResults?.length && !isOurs(m.text))
   if (!asked) return false
   const r = await $.model.complete({ model: s.cfg.classifier.model, effort: 'low', maxTokens: 20, timeoutMs: 8000, system: doneSystem, prompt: donePrompt(asked.text, msgs[a]!.text) }).catch(() => undefined)
   if (r?.isAnswered && r.usage) await record($, s, s.cfg.classifier.model, r.usage, 'router', 0)
@@ -1390,6 +1390,29 @@ async function answer($: EngineInterface, s: State, agent: AgentName, call: Call
   return { result: `[${agent} ${a.model}, effort ${a.effort}]\n\n${a.text}` }
 }
 
+// background: true. The call returns at once and the answer comes as a message: into the running turn at its next step,
+// or as a turn of its own. Only the main chat can be told later, so a subagent and claude -p wait for the answer.
+// shortcut: a job lives in this session's process, so closing or restarting it loses the job; keep answers on disk if that hurts
+const JOB = '[router job '
+const DELIVERY_TRIES = 10 // a minute apart, when the chat refuses the message (a Stop stands)
+let jobs = 0
+const isOurs = (text: string) => text === AWAKE_TEXT || text.startsWith(JOB)
+
+async function call($: EngineInterface, s: State, agent: AgentName, e: Call & { agentId?: string }) {
+  const ask = () => answer($, s, agent, e).catch((err: unknown) => ({ deny: `router: ${agent} call failed: ${String(err).slice(0, 300)}` }))
+  if (e.background !== true || s.headless || e.agentId) return ask()
+  const name = `${JOB}${++jobs}: ${agent} ${e.role}`
+  void ask().then(r => deliver($, `${name} ${'deny' in r ? 'failed' : 'done'}. This is that tool's answer, not the user's words: weigh it as a tool result]\n\n${'deny' in r ? r.deny : r.result}`, DELIVERY_TRIES))
+  return { result: `${name} started. Go on with other work, or end your turn: the answer comes by itself as a message that starts with "${name}". Do not poll or call again for it. Closing or restarting this session loses the job.]` }
+}
+
+async function deliver($: EngineInterface, text: string, tries: number): Promise<void> {
+  const r = await $.prompt.submit({ text, wait: false }).catch((err: unknown) => ({ drop: String(err) }))
+  if (r.drop === undefined) return
+  if (tries > 1) $.clock.after(60_000, () => deliver($, text, tries - 1))
+  else $.ui.toast(`Router: ${text.slice(1, text.indexOf('.'))}, but the chat did not take the answer: ${r.drop}`.slice(0, 200))
+}
+
 export const register: Register = on => {
   const s: State = {
     cfg: BUILTIN, home: '', root: '', project: 'unknown', sources: 'built-in only', lastClass: null, lastHintModel: null,
@@ -1409,7 +1432,7 @@ export const register: Register = on => {
     await restoreChat($, s)
     // a resumed chat's answered turns count toward a long one (a model switch compacts it first)
     const said = ((await $.session.messages().catch(() => [])) as Array<SessionMessage> | undefined) ?? []
-    s.answered = said.filter(m => m.role === 'user' && m.text.trim() && !m.toolResults?.length && m.text !== AWAKE_TEXT).length
+    s.answered = said.filter(m => m.role === 'user' && m.text.trim() && !m.toolResults?.length && !isOurs(m.text)).length
     await seedMix($).catch(() => undefined)
     if (await followEverywhere($)) await rearmAwake($, s)
     void refreshPlan($, s).catch(() => undefined)
@@ -1431,6 +1454,7 @@ export const register: Register = on => {
             dir: { type: 'string', description: 'Absolute folder the agent works in (default: the session folder)' },
             images: { type: 'array', items: { type: 'string' }, description: 'Absolute paths of images to attach' },
             write: { type: 'boolean', description: 'true gives full access for a side job (fix, implement, run tests): edit and delete any file the user can, run any program, use the internet, with nothing asked. It is NOT limited to dir, so name in the brief what may be changed. Default false: read-only, for reviews' },
+            background: { type: 'boolean', description: 'true returns at once; the answer comes later by itself as a message in this chat, so you can go on working or end your turn. Use it for long jobs and for several at once. In a subagent and in claude -p it waits as usual' },
             timeout_min: { type: 'number', description: `Minutes the call may run before it is stopped and what it wrote so far comes back marked partial. Default: ${ROLES.map(r => `${r} ${LIMIT_MIN[r]}`).join(', ')}. At most ${MAX_MIN}` },
           },
           required: ['role', 'brief'],
@@ -1452,8 +1476,8 @@ export const register: Register = on => {
     return next(e)
   })
 
-  on('tool.call', { tool: 'mcp__router__codex' }, async ($, e) => answer($, s, 'codex', e as unknown as Call).catch((err: unknown) => ({ deny: `router: codex call failed: ${String(err).slice(0, 300)}` })))
-  on('tool.call', { tool: 'mcp__router__antigravity' }, async ($, e) => answer($, s, 'antigravity', e as unknown as Call).catch((err: unknown) => ({ deny: `router: antigravity call failed: ${String(err).slice(0, 300)}` })))
+  on('tool.call', { tool: 'mcp__router__codex' }, async ($, e) => call($, s, 'codex', e as unknown as Call))
+  on('tool.call', { tool: 'mcp__router__antigravity' }, async ($, e) => call($, s, 'antigravity', e as unknown as Call))
 
   // a pattern, not the name: a name missing from the types Claude Code generated sends tsc out of memory
   on('tool.call', { tool: /^mcp__router__balance$/ }, async ($, e) => balance($, s, (e as unknown as { role: Role }).role).catch((err: unknown) => ({ deny: `router: balance failed: ${String(err).slice(0, 300)}` })))
@@ -1628,6 +1652,7 @@ export const register: Register = on => {
       return go(e)
     }
     s.pinging = false
+    if (e.origin?.kind === 'plugin' && e.text.startsWith(JOB)) { s.switchTurn = false; return go(e) } // a late answer: no class, no mood; the chat's effort stays
     // only the person's own message is offloaded, never a peer's or a notification
     if (own && (await read($, cold))) await update($, cold, () => null) // the message re-reads the chat: the offer is moot
     if (own && (await read($, away))?.back) await update($, away, () => null) // you have seen the report

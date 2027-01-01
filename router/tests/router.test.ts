@@ -320,7 +320,7 @@ function appCompact(on: any, $: any, compacted: (e: { instructions?: string }) =
 }
 
 // Fable tips and every effort are on here, so the tests reach them; `shipped` starts from the plugin's own defaults.
-function wire(on: any, opts: { shipped?: boolean; broken?: () => boolean; batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }>; cli?: (argv: Array<string>) => string | undefined }) {
+function wire(on: any, opts: { shipped?: boolean; broken?: () => boolean; batches?: Array<Array<Step>>; runFails?: boolean; store?: Map<string, unknown>; haiku?: string | ((e: { system?: string }) => string); tokens?: number; model?: string; messages?: Array<unknown>; ownClock?: boolean; sent: Array<unknown>; asked?: { n: number }; lines?: Array<string | undefined>; opened?: Array<unknown>; surfaces?: Array<string>; files?: Record<string, string>; models?: Array<string>; read?: number; write?: number; select?: (sql: string, params?: ReadonlyArray<unknown>) => Array<unknown>; argv?: Array<Array<string>>; nudges?: Array<{ text: string }>; window?: number; engineAt?: number; engineSource?: string; engineOff?: boolean; rawMax?: number; rateLimits?: Array<{ kind: string; percentUsed: number; resetsAt?: string }>; cli?: (argv: Array<string>) => string | undefined; ownPrompts?: boolean }) {
   on('env.get', (_: unknown, e: { name: string }) => ({ value: e.name === 'USERPROFILE' ? '/home' : undefined }))
   on('session.root', () => ({ value: '/proj' }))
   on('session.id', () => ({ value: 'sess-1' }))
@@ -368,7 +368,7 @@ function wire(on: any, opts: { shipped?: boolean; broken?: () => boolean; batche
   })
   on('command.register', () => ({ value: { command: 'route' } }))
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
-  on('prompt.submit', (_: unknown, e: { text: string; origin?: { kind: string } }) => { if (e.origin?.kind === 'plugin') opts.nudges?.push(e); return { text: e.text } })
+  if (!opts.ownPrompts) on('prompt.submit', (_: unknown, e: { text: string; origin?: { kind: string } }) => { if (e.origin?.kind === 'plugin') opts.nudges?.push(e); return { text: e.text } })
   on('model.complete', (_: unknown, e: { system?: string }) => { opts.asked && opts.asked.n++; return { value: { isAnswered: true, text: (typeof opts.haiku === 'function' ? opts.haiku(e) : opts.haiku) ?? 'default 0.9', usage: USAGE } } })
   // tokens set = a chat already under way (no first-prompt pick); unset = a new chat
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: opts.window ?? 200_000, ...(opts.engineAt ? { breakdown: { autoCompactThreshold: opts.engineAt, rawMaxTokens: opts.rawMax ?? opts.window, autocompactSource: opts.engineSource ?? 'settings', isAutoCompactEnabled: !opts.engineOff } } : {}), ...(opts.tokens === undefined ? {} : { tokens: opts.tokens }) }, rateLimits: opts.rateLimits ?? [] } }))
@@ -441,6 +441,35 @@ test('the balance tool answers from both CLIs and Claude, and refuses a role it 
   // a job under way is counted, and no longer once it ends
   expect((await $.tool.call({ tool: 'mcp__router__antigravity', role: 'quick', brief: 'x' })).result).toContain('ok')
   expect([during, await running()]).toEqual([1, 0])
+})
+
+test('background: true returns at once and the answer comes as a message, with no classifier call; a subagent waits (owner ask 2027-01-02)', { timeoutMs: 20_000 }, async (engine, on) => {
+  const $ = engine as any
+  const nudges: Array<{ text: string }> = [], asked = { n: 0 }
+  let finish = () => {}, drops = 1
+  const gate = new Promise<void>(res => { finish = res })
+  let land = () => {}
+  const arrived = new Promise<void>(res => { land = res })
+  on('process.spawn', async function* () { await gate; yield { stream: 'stdout', text: 'Tell the team a little about how the payments module talks to the ledger service' }; return { value: { code: 0, signal: null } } })
+  on('clock.now', () => ({ value: 1_000 }))
+  on('clock.after', (_: unknown, e: { ms: number }) => (e.ms === 60_000 ? { value: undefined } : new Promise(() => undefined))) // only the retry's minute passes
+  on('prompt.submit', (_: unknown, e: { text: string; wait?: boolean }) => { if (drops-- > 0) return { drop: 'a Stop stands' }; nudges.push(e); land(); return { text: e.text } })
+  wire(on, { ownClock: true, ownPrompts: true, sent: [], asked, cli: argv => (argv.join(' ') === 'agy models' ? 'gemini-4-hydrogen-low\tHydrogen' : undefined) })
+  on('tool.register', (_: unknown, e: { name: string }) => ({ value: { tool: e.name } }))
+  await $.session.start({ cwd: '/proj', surface: 'desktop', isInteractive: true })
+  const ask = (more: object) => $.tool.call({ tool: 'mcp__router__antigravity', role: 'quick', brief: 'x', background: true, ...more })
+  expect((await ask({})).result).toContain('[router job 1: antigravity quick started') // the job still runs
+  const sub = ask({ agentId: 'sub1' })
+  expect(nudges).toEqual([])
+  finish()
+  expect((await sub).result).toContain('Tell the team a little about how the payments module talks to the ledger service')
+  await arrived
+  expect(nudges.map(n => n.text)).toEqual(["[router job 1: antigravity quick done. This is that tool's answer, not the user's words: weigh it as a tool result]\n\n[antigravity gemini-4-hydrogen-low, effort low]\n\nTell the team a little about how the payments module talks to the ledger service"])
+  // should the router's own prompt hook hear it, it asks no classifier; the same words from elsewhere do
+  await $.prompt.submit({ text: nudges[0]!.text, origin: { kind: 'plugin', name: 'router' } })
+  expect(asked.n).toBe(0)
+  await $.prompt.submit({ text: nudges[0]!.text.slice(1) })
+  expect(asked.n > 0).toBe(true)
 })
 
 test('a class sets the turn effort, a new unclassed task resets it, a chosen effort is kept', { timeoutMs: 20_000 }, async (engine, on) => {
