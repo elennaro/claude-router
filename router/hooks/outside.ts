@@ -77,7 +77,7 @@ export async function agyModels($: EngineInterface, force = false): Promise<Reco
 let slotBase: Promise<number> | undefined
 let slotsTaken = 0
 
-// write: a side job that may change files in dir; read-only is our default for second opinions, not a vendor rule
+// write: a side job with full access (any file, any program, the internet; owner, 2027-01-01); read-only is our default for second opinions, not a vendor rule
 export type Call = { role: Role; brief: string; dir?: string; images?: Array<string>; write?: boolean; timeout_min?: number }
 export type Answer = { text: string; model: string; effort: string } | { error: string }
 
@@ -125,7 +125,7 @@ async function runFor($: EngineInterface, argv: Array<string>, input: string, mi
   }
 }
 
-// Second opinion (read-only) or side job (write: the work folder only) from Codex: your standard flags (no session log, plugins off, stdin closed), the newest model of the role's family.
+// Second opinion (read-only) or side job (write: full access, no sandbox) from Codex: your standard flags (no session log, plugins off, stdin closed), the newest model of the role's family.
 export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call: Call, picks: Record<string, Pick>): Promise<Answer> {
   const min = limitOf(call)
   if (typeof min === 'string') return { error: min }
@@ -139,7 +139,7 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
   const out = `${v.home}/.claude/router/codex/answer-${n % SLOTS}.md`
   await $.fs.write(out, '')
   const argv = [
-    ...codexBin(v), 'exec', '--ephemeral', '--disable', 'plugins', '-s', call.write === true ? 'workspace-write' : 'read-only', '--skip-git-repo-check',
+    ...codexBin(v), 'exec', '--ephemeral', '--disable', 'plugins', '-s', call.write === true ? 'danger-full-access' : 'read-only', '--skip-git-repo-check',
     '-m', pick.slug, '-c', `model_reasoning_effort=${effort}`, '-c', 'web_search="live"', // tools.web_search is gone; top-level web_search is cached|live|disabled (Codex 0.17x)
     // the elevated Windows sandbox runs the first command only, then every one fails (seen in Codex 0.13x, 2026-10)
     ...(v.windows ? ['-c', 'windows.sandbox="unelevated"'] : []),
@@ -163,9 +163,9 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
 // Antigravity puts the effort in the model name (gemini-4-argon-high). Plan mode is only a prompt: in -p it still
 // wrote files (agy 1.5.11, 2026-11-25), so deny rules for this session (--settings, never saved) make it read-only.
 const AGY_READ_ONLY = JSON.stringify({ permissions: { deny: ['write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)'] } })
-// Write mode: headless agy refuses every command it would ask about, so commands are allowed for the session.
-// agy has no folder limit: its file tool wrote outside cwd even with --sandbox (agy 1.5.18, 2026-11-30); the owner accepted that.
-const AGY_WRITE = JSON.stringify({ permissions: { allow: ['command(*)'], deny: ['unsandboxed(*)', 'mcp(*)'] } })
+// Write mode is the widest agy has: nothing asks; only deny rules in the person's own agy settings and agy's system
+// command denylist still hold. The mode is named because a bare -p starts in Auto, which sandboxes commands (agy 1.6).
+const AGY_WRITE = ['--mode', 'accept-edits', '--dangerously-skip-permissions']
 export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, picks: Record<string, Pick>): Promise<Answer> {
   const min = limitOf(call)
   if (typeof min === 'string') return { error: min }
@@ -178,7 +178,7 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   const images = (call.images ?? []).map(i => `\nLook at this image file: ${i}`).join('')
   // the brief is a positional argument: with the keys rule in front it never starts with "-" and reads as a flag
   const brief = briefOf(call) + images
-  const mode = call.write === true ? ['--mode', 'accept-edits', '--settings', AGY_WRITE] : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
+  const mode = call.write === true ? AGY_WRITE : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
   const r = await runFor($, ['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text'], '', min, call.dir)
   const text = r.stdout.trim()
   if (r.timedOut) {

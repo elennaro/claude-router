@@ -238,7 +238,7 @@ test('Antigravity runs with writes, commands and MCP denied for the session (own
   expect(deny).toEqual(['write_file(*)', 'command(*)', 'unsandboxed(*)', 'mcp(*)'])
 })
 
-test('write: true lets Codex and Antigravity change the work folder; anything else stays read-only (owner ask 2026-11-30)', async () => {
+test('write: true gives Codex and Antigravity full access; anything else stays read-only (owner ask 2026-11-30, full access 2027-01-01)', async () => {
   const runs: Array<Array<string>> = []
   const files: Record<string, string> = {}
   const { $ } = codexHost(async argv => { runs.push(argv); files[argv[argv.indexOf('-o') + 1]!] = 'done'; return { exitCode: 0, stdout: 'done', stderr: '' } }, files)
@@ -251,14 +251,13 @@ test('write: true lets Codex and Antigravity change the work folder; anything el
     await runAgy($ as any, { family: 'argon', effort: 'high' } as any, call, argon)
   }
   const [cw, aw, cs, as, cr, ar] = runs.map(a => a.join(' '))
-  expect(cw).toContain('-s workspace-write')
-  expect(aw).toContain('--mode accept-edits')
-  // headless agy refuses any command it would ask about, so write mode allows commands (owner test 2026-11-30)
-  const settings = JSON.parse(runs[1]![runs[1]!.indexOf('--settings') + 1]!).permissions
-  expect(settings).toEqual({ allow: ['command(*)'], deny: ['unsandboxed(*)', 'mcp(*)'] })
+  expect(cw).toContain('-s danger-full-access')
+  expect(aw).toContain('--mode accept-edits --dangerously-skip-permissions')
+  expect(aw).not.toContain('--settings') // no deny rule of ours narrows it
   for (const c of [cs, cr]) expect(c).toContain('-s read-only')
   for (const a of [as, ar]) expect(a).toContain('--mode plan --settings')
-  for (const a of runs) expect(a.join(' ')).not.toMatch(/danger-full-access|--dangerously|--mode auto/)
+  // until 0.9.44 no call at all might use these; since the owner's word of 2027-01-01 only write: true does
+  for (const a of [cs, as, cr, ar]) expect(a).not.toMatch(/danger-full-access|--dangerously|--mode auto/)
 })
 
 test('the newest listed version wins per family; hidden models never', async () => {

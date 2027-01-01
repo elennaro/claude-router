@@ -2,6 +2,10 @@
 
 Newest first. Update with `/plugin marketplace update claude-router`, then `/plugin update router@claude-router`, then restart Claude Code.
 
+## 0.9.45: side jobs get full access
+
+`write: true` now gives Codex and Antigravity full access: any file you can change or delete, any program, the internet, with nothing asked and no folder limit. Say in the brief what they may change. Reviews stay read-only. Every brief opens with a rule that files holding keys, passwords or tokens stay closed; it is an instruction to the model, not a lock.
+
 ## 0.9.21: Antigravity side jobs can run tests
 
 In write mode Antigravity may now run commands; headless agy refused every one before. Tested on real CLIs: Codex stays inside its work folder, while Antigravity's file tool can write anywhere you can, even with `--sandbox`. Brief it with the files to touch.
