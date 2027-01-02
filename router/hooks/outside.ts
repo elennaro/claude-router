@@ -96,7 +96,9 @@ const lastOut = (t: string) => t.split(/\r?\n/).map(l => l.trim()).filter(l => l
 // Opens every brief: both CLIs can read the whole disk, read-only included.
 // shortcut: a rule the model follows, not a lock; switch when both CLIs can deny paths to the commands they run
 export const KEYS_RULE = 'Rule for this whole job: never open, print, copy or send files that hold keys, passwords or tokens (.env files, private keys, credential, auth and token stores). If the job seems to need one, say so and stop.'
-const briefOf = (call: Call) => `${KEYS_RULE}\n\n${call.brief}`
+// A job that sat waiting for a mutation run burned its whole limit and lost its answer (owner case 2027-01-02).
+export const timeRule = (min: number) => `Time: you are stopped after ${min} minute${min === 1 ? '' : 's'}, so answer before that. Do not run a command that may take over ${Math.ceil(min / 3)} min (a whole test suite, a mutation run, a long build), even if the job below asks for it: name the command in your answer, and the caller runs it.`
+const briefOf = (call: Call, min: number) => `${KEYS_RULE}\n${timeRule(min)}\n\n${call.brief}`
 
 // Full access for Codex. exec has nobody to ask, so a command it would ask about fails ("approval request failed"): never
 // ask. A forced delete is still refused by Codex itself, its bypass flag included (0.179), so the brief says how to delete.
@@ -151,7 +153,7 @@ export async function runCodex($: EngineInterface, v: Env, tier: RoleTier, call:
     // the brief goes on stdin ("-"): as an argument, one starting with "-" read as a flag (audit 2026-11-19)
     ...(call.dir ? ['-C', call.dir] : []), ...(call.images ?? []).flatMap(i => ['-i', i]), '-o', out, '-',
   ]
-  const r = await runFor($, argv, call.write === true ? `${DELETE_RULE}\n${briefOf(call)}` : briefOf(call), min)
+  const r = await runFor($, argv, call.write === true ? `${DELETE_RULE}\n${briefOf(call, min)}` : briefOf(call, min), min)
   const text = String(await $.fs.read(out).catch(() => '')).trim()
   // the slot is cleared once read: no answer stays on disk, and a failed call never returns an older answer
   // shortcut: two processes can still share a slot in the same moment (no delete, no lock in a mod); fine for a second opinion
@@ -182,12 +184,15 @@ export async function runAgy($: EngineInterface, tier: RoleTier, call: Call, pic
   // shortcut: agy has no image flag, so image paths are named in the brief for it to open itself; switch when agy gets one
   const images = (call.images ?? []).map(i => `\nLook at this image file: ${i}`).join('')
   // the brief is a positional argument: with the keys rule in front it never starts with "-" and reads as a flag
-  const brief = briefOf(call) + images
+  const brief = briefOf(call, min) + images
   const mode = call.write === true ? AGY_WRITE : ['--mode', 'plan', '--settings', AGY_READ_ONLY]
-  const r = await runFor($, ['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text'], '', min, call.dir)
+  // agy's own limit ends a job cleanly: it prints what it has and names the command it waited for. Killed, it prints
+  // nothing (1.6.7), so our kill comes a minute later, for a hang only.
+  const r = await runFor($, ['agy', '-p', brief, '--model', model, ...mode, '--output-format', 'text', '--print-timeout', `${min * 60}s`], '', min + 1, call.dir)
   const text = r.stdout.trim()
-  if (r.timedOut) {
-    if (text) return { text: `[partial answer: ${overrun('Antigravity', min)}]\n\n${text}`, model, effort }
+  const late = /"short_error":"(print timeout[^"]*)"/.exec(r.stderr)?.[1]
+  if (r.timedOut || late) {
+    if (text) return { text: `[partial answer: ${overrun('Antigravity', min)}${late ? `. agy: ${late}` : ''}]\n\n${text}`, model, effort }
     return { error: `Antigravity ${model} gave no answer: ${overrun('it', min)}. Last output: ${lastOut(r.stderr) || 'none'}` }
   }
   if (r.exitCode === 0 && text) return { text, model, effort }

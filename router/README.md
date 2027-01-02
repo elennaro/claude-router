@@ -29,6 +29,7 @@ Every row is detailed under *What it does* below.
 
 ## What's new
 
+- **0.9.50** A Codex or Antigravity job no longer burns its time limit waiting for a long command. Each brief now says how many minutes the agent has, and that a command longer than a third of them (a whole test suite, a mutation run) is to be named in the answer for you to run. An Antigravity job that runs out of time now returns what it wrote and the command it was waiting for; before, that work was lost.
 - **0.9.49** Codex and Antigravity calls take `background: true`: the call returns at once and the answer comes later by itself as a message in the chat, so the chat can go on working, run several jobs, or rest. No subagent has to sit and wait.
 - **0.9.48** New tool `mcp__router__balance`: which of Codex and Antigravity should take the next job. It reads what is left of each plan now and picks the one with more left for the time until its weekly reset. Free, no model call.
 - **0.9.47** Antigravity's Helium can be picked for a role in `routing.json` (`{ "family": "helium", "effort": "medium" }`). The router skipped it, because `agy models` lists it without a version number.

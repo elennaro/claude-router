@@ -1445,7 +1445,7 @@ export const register: Register = on => {
       const roles = ROLES.map(r => { const t = s.cfg.outside[name]?.[r]; return t ? `${r}: ${t.why ?? t.family}` : '' }).filter(Boolean).join('; ')
       await $.tool.register({
         name,
-        description: `Ask ${label} for a second opinion (read-only) or a side job (write: true) on its newest model for the role, with the standard flags. Roles: ${roles}. Returns the agent's answer as text. One file or one question per call: a brief with several files and several topics is the usual cause of a timeout.`,
+        description: `Ask ${label} for a second opinion (read-only) or a side job (write: true) on its newest model for the role, with the standard flags. Roles: ${roles}. Returns the agent's answer as text. One file or one question per call: a brief with several files and several topics is the usual cause of a timeout. Run long commands (a whole test suite, a mutation run, a long build) yourself, in the background: the agent is told not to wait for them.`,
         inputSchema: {
           type: 'object',
           properties: {

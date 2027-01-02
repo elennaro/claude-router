@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { claudeFamily, cmpVersion, fitEffort, isSanePrices, newestAgy, newestCodex, parsePrices, versionIn } from '../hooks/latest'
-import { DELETE_RULE, KEYS_RULE, agyModels, env, runAgy, runCodex } from '../hooks/outside'
+import { DELETE_RULE, KEYS_RULE, agyModels, env, runAgy, runCodex, timeRule } from '../hooks/outside'
 import { BUILTIN, BUILTIN_PRICE, classifyByRules, explicitAsk, isContinuation, merge } from '../hooks/policy'
 
 // The shape `codex debug models` writes to ~/.codex/models_cache.json (fields trimmed).
@@ -55,7 +55,7 @@ test('Codex runs read-only with the standard flags, web search, the unelevated W
     '-m', 'gpt-6.2-sol', '-c', 'model_reasoning_effort=high', '-c', 'web_search="live"', '-c', 'windows.sandbox="unelevated"',
     '-C', '/proj', '-o', '/home/.claude/router/codex/answer-5.md', '-',
   ])
-  expect(runs[0]!.stdin).toBe(`${KEYS_RULE}\n\ncheck it`)
+  expect(runs[0]!.stdin).toBe(`${KEYS_RULE}\n${timeRule(20)}\n\ncheck it`)
   expect(files['/home/.claude/router/codex/answer-5.md']).toBe('') // nothing stays on disk
 })
 
@@ -67,9 +67,11 @@ test('every job opens with the rule that keys and passwords stay closed (owner a
     await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'deep', brief: 'fix it', write } as any, SOL)
     await runAgy(a.$ as any, { family: 'argon', effort: 'high' } as any, { role: 'deep', brief: 'fix it', write } as any, ARGON)
   }
-  const plain = `${KEYS_RULE}\n\nfix it`
+  const plain = `${KEYS_RULE}\n${timeRule(30)}\n\nfix it`
   // Codex refuses a forced delete whatever its flags, so its side jobs are told how to delete (owner ask 2027-01-01)
   expect(briefs).toEqual([`${DELETE_RULE}\n${plain}`, plain, plain, plain])
+  expect(timeRule(30)).toMatch(/stopped after 30 minutes.*over 10 min/)
+  expect(timeRule(1)).toMatch(/stopped after 1 minute,.*over 1 min/)
   expect(KEYS_RULE).toMatch(/never open, print, copy or send files that hold keys, passwords or tokens/)
 })
 
@@ -126,11 +128,11 @@ test('each role has its own time limit; timeout_min overrides it, up to 30 minut
     await runAgy(a.$ as any, { family: 'argon', effort: 'high' } as any, { role, brief: 'x' } as any, ARGON)
   }
   expect(c.limits.map(ms => ms / 60_000)).toEqual([10, 20, 20, 20, 30])
-  expect(a.limits.map(ms => ms / 60_000)).toEqual([10, 20, 20, 20, 30])
+  expect(a.limits.map(ms => ms / 60_000)).toEqual([11, 21, 21, 21, 31]) // a minute after agy's own limit, for a hang
   await runCodex(c.$ as any, V, { family: 'sol', effort: 'high' } as any, { role: 'quick', brief: 'x', timeout_min: 25 }, SOL)
   await runAgy(a.$ as any, { family: 'argon', effort: 'high' } as any, { role: 'quick', brief: 'x', timeout_min: 30 }, ARGON)
   expect(c.limits.at(-1)).toBe(25 * 60_000)
-  expect(a.limits.at(-1)).toBe(30 * 60_000)
+  expect(a.limits.at(-1)).toBe(31 * 60_000)
 })
 
 test('timeout_min above 30 is refused before anything runs', async () => {
@@ -178,6 +180,18 @@ test('a timeout error keeps only a short, readable tail of the log: no JSON tool
 test('an Antigravity call stopped at its limit returns its output so far, marked partial', async () => {
   const r = await runAgy(host(async () => 'hang').$ as any, { family: 'argon', effort: 'high' } as any, { role: 'visual', brief: 'x' }, ARGON)
   expect('text' in r && r.text).toBe('[partial answer: Antigravity ran 20 minutes, limit 20; split the brief or pass timeout_min (at most 30)]\n\nstep 1 of 3 done')
+})
+
+test('Antigravity ends a job at its own limit: what it wrote comes back with the command it waited for (owner case 2027-01-02)', async () => {
+  const runs: Array<Array<string>> = []
+  // the real words of agy 1.6.7, exit 3
+  const stderr = 'AGY_ERROR: {"short_error":"print timeout after 600s while the agent was waiting on 1 background task(s); terminated task-2 (ping, running 10s)","status":"DEADLINE_EXCEEDED"}'
+  const run = (stdout: string) => runAgy(host(async argv => { runs.push(argv); return { exitCode: 3, stdout, stderr } }).$ as any, { family: 'argon', effort: 'high' } as any, { role: 'quick', brief: 'x' }, ARGON)
+  const r = await run('FOUND ONE')
+  expect('text' in r && r.text).toBe('[partial answer: Antigravity ran 10 minutes, limit 10; split the brief or pass timeout_min (at most 30). agy: print timeout after 600s while the agent was waiting on 1 background task(s); terminated task-2 (ping, running 10s)]\n\nFOUND ONE')
+  expect(runs[0]!.slice(-2)).toEqual(['--print-timeout', '600s'])
+  const e = await run('')
+  expect('error' in e && e.error.includes('gave no answer: it ran 10 minutes')).toBe(true)
 })
 
 test('on Windows, codex.exe runs itself, so stopping the call stops Codex (its node launcher forwards no kill)', async () => {
@@ -229,7 +243,7 @@ test('an Antigravity brief that starts with "-" cannot be read as a flag', async
   const runs: Array<Array<string>> = []
   const { $ } = host(async argv => { runs.push(argv); return { exitCode: 0, stdout: 'ok', stderr: '' } })
   await runAgy($ as any, { family: 'argon', effort: 'high' } as any, { role: 'visual', brief: '--help me review' }, { argon: { slug: 'gemini-4-argon', version: '4', efforts: ['high'] } } as any)
-  expect(runs[0]![2]).toBe(`${KEYS_RULE}\n\n--help me review`)
+  expect(runs[0]![2]).toBe(`${KEYS_RULE}\n${timeRule(20)}\n\n--help me review`)
 })
 
 test('Antigravity runs with writes, commands and MCP denied for the session (owner case 2026-11-25: plan mode alone wrote a file)', async () => {
